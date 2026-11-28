@@ -2,22 +2,18 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Legend, LineChart, WinRateBars } from "@/components/charts";
-import { SUMMARY } from "@/lib/data";
+import { SUMMARY, finalStep, mainSteps } from "@/lib/data";
 import { botColor, botLabel, compact, fmtInt, pct } from "@/lib/theme";
-import type { ImprovementStep, TrainingPhase } from "@/lib/types";
+import type { DistillRun, ImprovementStep, TrainingPhase } from "@/lib/types";
 
 export const metadata: Metadata = {
   title: "Making it stronger",
   description:
-    "What happened after the first training run: a diagnosis, a second training phase against the strongest strategies, and look-ahead before uncertain moves.",
+    "What happened after the first training run: a diagnosis, more training against the strongest strategies, a look-ahead before uncertain moves, re-tuning it, and teaching the network from its own look-ahead.",
 };
 
-const STEP_COLORS: Record<string, string> = {
-  phase1: "#e8a3ad",
-  phase1_lookahead: "#dd7684",
-  phase2: "#d1495b",
-  phase2_lookahead: "#9e2235",
-};
+const STEP_COLORS = { alone: "#e8a3ad", lookahead: "#d1495b", final: "#9e2235" };
+const hasLookahead = (st?: ImprovementStep) => st?.lookahead?.searched_frac != null;
 
 /** Look-ahead settings used when the data doesn't say (matches LookaheadConfig defaults). */
 const DEFAULT_LA = { k: 4, sims: 8, threshold: 1.01, min_prior: 0.02 };
@@ -32,13 +28,19 @@ export default function Improving() {
   const phases = s.training?.phases ?? [];
   const p1 = phases.find((p) => p.run === "main");
   const p2 = phases.find((p) => p.run === "phase2");
+  const p2b = phases.find((p) => p.run === "phase2b");
   const step = (key: string) => imp?.steps.find((x) => x.key === key);
+  const steps = mainSteps();
   const first = step("phase1");
-  const final = imp?.steps[imp.steps.length - 1];
+  const final = finalStep();
   const base = imp?.baseline;
   const lav = s.lookahead_variants;
-  const la = { ...DEFAULT_LA, ...(final?.lookahead ?? lav?.variants[lav.variants.length - 1]?.lookahead ?? {}) };
+  // The look-ahead as first built (the diagram); the re-tuning is section 4.
+  const baseLa = step("phase2b_lookahead")?.lookahead ?? step("phase1_lookahead")?.lookahead;
+  const la = { ...DEFAULT_LA, ...(baseLa ?? lav?.variants[lav.variants.length - 1]?.lookahead ?? {}) };
   const variant = (key: string) => lav?.variants.find((v) => v.key === key);
+  const distill = s.distill ?? [];
+  const cols = [p1, p2, p2b].filter((ph): ph is TrainingPhase => !!ph);
 
   return (
     <article className="flex flex-col gap-14">
@@ -54,8 +56,9 @@ export default function Improving() {
               <strong className="text-fg">{pct(base.win_rate)}</strong>.
             </>
           )}{" "}
-          Two changes followed: a second training phase aimed at the opponents it was losing to, and a look-ahead
-          that imagines the next turn before an uncertain move.
+          Four changes followed: more training aimed at the opponents it was losing to, a look-ahead that imagines
+          the next turns before an uncertain move, re-tuning that look-ahead, and teaching the network from the
+          look-ahead&apos;s own games.
           {final && first && final !== first && (
             <>
               {" "}Together they take it to <strong className="text-fg">{pct(final.win_rate)}</strong> ({pts(final.win_rate - first.win_rate)}).
@@ -68,21 +71,22 @@ export default function Improving() {
         <section>
           <SectionTitle
             title="Step by step"
-            sub={`Every step plays the same ${fmtInt(imp.steps[0].games)} games (same boards and dice) against ${imp.table
+            sub={`Every step plays the same ${fmtInt(steps[0].games)} games (same boards and dice) against ${imp.table
               .map(botLabel)
-              .join(", ")}, all seats rotated.`}
+              .join(", ")}, all seats rotated. No setting was chosen on these games.`}
           />
           <div className="card p-4 sm:p-6">
             <WinRateBars
               reference={0.25}
               wideLabels
               rows={[
-                ...imp.steps.map((st) => ({
+                ...steps.map((st) => ({
                   label: st.label,
                   value: st.win_rate,
                   lo: st.ci_low,
                   hi: st.ci_high,
-                  color: STEP_COLORS[st.key] ?? botColor("learned"),
+                  note: st === final ? "final" : undefined,
+                  color: st === final ? STEP_COLORS.final : hasLookahead(st) ? STEP_COLORS.lookahead : STEP_COLORS.alone,
                 })),
                 ...(base
                   ? [{
@@ -95,6 +99,16 @@ export default function Improving() {
                   : []),
               ]}
             />
+            <div className="mt-4">
+              <Legend
+                items={[
+                  { name: "network alone", color: STEP_COLORS.alone },
+                  { name: "with look-ahead", color: STEP_COLORS.lookahead },
+                  { name: "published agent", color: STEP_COLORS.final },
+                  ...(base ? [{ name: `${botLabel(base.bot)} bot in the agent's seat`, color: botColor(base.bot) }] : []),
+                ]}
+              />
+            </div>
           </div>
           {final && base && <Verdict final={final} base={base} />}
         </section>
@@ -139,8 +153,8 @@ export default function Improving() {
       {p2 && p1 && (
         <section>
           <SectionTitle
-            title="2 · A second training phase where it loses"
-            sub={`${fmtInt(p2.updates)} more PPO updates starting from the first run's final weights: ${compact(p2.decisions)} decisions over ${compact(p2.games)} games (${p2.hours.toFixed(1)} h)`}
+            title="2 · More training where it loses"
+            sub={`${fmtInt(p2.updates)} more PPO updates starting from the first run's final weights: ${compact(p2.decisions)} decisions over ${compact(p2.games)} games (${p2.hours.toFixed(1)} h)${p2b ? `, then ${fmtInt(p2b.updates)} more as phase 2b (${p2b.hours.toFixed(1)} h)` : ""}`}
           />
           <div className="grid gap-4 lg:grid-cols-[1fr_1.4fr]">
             <div className="card overflow-x-auto p-2 sm:p-4">
@@ -148,30 +162,35 @@ export default function Improving() {
                 <thead>
                   <tr>
                     <th />
-                    <th>First run (league)</th>
-                    <th>Phase 2</th>
+                    {cols.map((ph) => (
+                      <th key={ph.run}>{phaseName(ph.run)}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
                     <td>Opponent seats that are strategy bots</td>
-                    <td>{pct(p1.config.opponent_mix.bots, 0)}</td>
-                    <td className="font-semibold">{pct(p2.config.opponent_mix.bots, 0)}</td>
+                    {cols.map((ph) => (
+                      <td key={ph.run} className={ph === p1 ? "" : "font-semibold"}>{pct(ph.config.opponent_mix.bots, 0)}</td>
+                    ))}
                   </tr>
                   <tr>
                     <td>Past copies / itself</td>
-                    <td>{pct(p1.config.opponent_mix.snapshots, 0)} / {pct(p1.config.opponent_mix.self, 0)}</td>
-                    <td>{pct(p2.config.opponent_mix.snapshots, 0)} / {pct(p2.config.opponent_mix.self, 0)}</td>
+                    {cols.map((ph) => (
+                      <td key={ph.run}>{pct(ph.config.opponent_mix.snapshots, 0)} / {pct(ph.config.opponent_mix.self, 0)}</td>
+                    ))}
                   </tr>
                   <tr>
                     <td>Decisions per update</td>
-                    <td>{fmtInt(p1.config.batch)}</td>
-                    <td>{fmtInt(p2.config.batch)}</td>
+                    {cols.map((ph) => (
+                      <td key={ph.run}>{fmtInt(ph.config.batch)}</td>
+                    ))}
                   </tr>
                   <tr>
                     <td>Learning rate</td>
-                    <td>{p1.config.lr} → {p1.config.lr_final}</td>
-                    <td>{p2.config.lr} → {p2.config.lr_final}</td>
+                    {cols.map((ph) => (
+                      <td key={ph.run}>{ph.config.lr} → {ph.config.lr_final}</td>
+                    ))}
                   </tr>
                 </tbody>
               </table>
@@ -180,7 +199,7 @@ export default function Improving() {
               </p>
             </div>
             <div className="card p-4 sm:p-6">
-              <Phase2Curve phase1={p1} phase2={p2} />
+              <Phase2Curve phase1={p1} phase2={p2} phase2b={p2b} />
             </div>
           </div>
           <p className="mt-4 max-w-3xl text-muted">
@@ -193,6 +212,13 @@ export default function Improving() {
                 {" "}On the same {fmtInt(step("phase2")!.games)} evaluation games, the network on its own goes from{" "}
                 {pct(step("phase1")!.win_rate)} to <strong className="text-fg">{pct(step("phase2")!.win_rate)}</strong>{" "}
                 ({pts(step("phase2")!.win_rate - step("phase1")!.win_rate)}).
+              </>
+            )}
+            {p2b && step("phase2") && step("phase2b") && (
+              <>
+                {" "}Phase 2b ran the same recipe for {fmtInt(p2b.updates)} more updates with a lower learning rate
+                and added another {pts(step("phase2b")!.win_rate - step("phase2")!.win_rate)}, to{" "}
+                {pct(step("phase2b")!.win_rate)}.
               </>
             )}
           </p>
@@ -281,6 +307,10 @@ export default function Improving() {
         )}
       </section>
 
+      {s.lookahead_tuning && <RetuneSection step={step} />}
+
+      {distill.some((d) => d.key === "distill_r1") && <DistillSection step={step} runs={distill} />}
+
       <section className="prose-body max-w-3xl">
         <h2 className="font-display text-2xl font-semibold">What the look-ahead is allowed to know</h2>
         <ul>
@@ -296,24 +326,25 @@ export default function Improving() {
           <li>
             <strong>A stand-in for opponents.</strong> In the imagined futures, every opponent is played by the
             Balanced bot. The real opponents can be different strategies: the look-ahead doesn&apos;t know who it is
-            playing.
+            playing. A mix of all five strategies, or the agent&apos;s own network, did no better as stand-ins.
           </li>
           <li>
             <strong>A cost.</strong> Games take longer, because hundreds of imagined turns are simulated in Rust and
             scored on the GPU for each uncertain move.
-            {first && step("phase1_lookahead") && (
+            {final && hasLookahead(final) && step("distill_r1") && (
               <>
-                {" "}With 512 games in parallel, an evaluation game takes about{" "}
-                {Math.round((1000 * step("phase1_lookahead")!.seconds) / step("phase1_lookahead")!.games)} ms with
-                look-ahead instead of {((1000 * first.seconds) / first.games).toFixed(1)} ms: still a fraction of a
-                second per game.
+                {" "}With 512 games in parallel, a game with the published agent takes about{" "}
+                {Math.round((1000 * final.seconds) / final.games)} ms with look-ahead instead of{" "}
+                {((1000 * step("distill_r1")!.seconds) / step("distill_r1")!.games).toFixed(1)} ms for its network
+                alone: still a fraction of a second per game.
               </>
             )}
           </li>
         </ul>
         <p>
           The full results are on the <Link href="/results/">results page</Link>, and the code is in{" "}
-          <code>crates/catan-core/src/search.rs</code> and <code>python/catanbot/lookahead.py</code>.
+          <code>crates/catan-core/src/search.rs</code>, <code>python/catanbot/lookahead.py</code> and{" "}
+          <code>python/catanbot/distill.py</code>.
         </p>
       </section>
     </article>
@@ -369,13 +400,13 @@ function MixCard({ phases }: { phases: TrainingPhase[] }) {
     ["snapshots", "Past copies", "#e8a3ad"],
     ["self", "Itself", "#d1495b"],
   ];
-  const name = (run: string) => (run === "main" ? "First run (league stage)" : "Phase 2");
+  const name = (run: string) => (run === "main" ? "First run (league stage)" : "Phase 2 and 2b");
   return (
     <div className="card p-4 sm:p-5">
       <h3 className="font-semibold">Who sat at its table</h3>
       <p className="mt-1 text-sm text-muted">Share of opponent seats by type.</p>
       <div className="mt-4 flex flex-col gap-3">
-        {phases.map((ph) => (
+        {phases.filter((ph) => ph.run !== "phase2b").map((ph) => (
           <div key={ph.run} className="flex flex-col gap-1 text-sm sm:flex-row sm:items-center sm:gap-3">
             <span className="w-48 shrink-0 font-medium">{name(ph.run)}</span>
             <div className="flex h-6 flex-1 overflow-hidden rounded">
@@ -403,7 +434,11 @@ function MixCard({ phases }: { phases: TrainingPhase[] }) {
   );
 }
 
-function Phase2Curve({ phase1, phase2 }: { phase1: TrainingPhase; phase2: TrainingPhase }) {
+function phaseName(run: string) {
+  return run === "main" ? "First run (league)" : run === "phase2" ? "Phase 2" : run === "phase2b" ? "Phase 2b" : run;
+}
+
+function Phase2Curve({ phase1, phase2, phase2b }: { phase1: TrainingPhase; phase2: TrainingPhase; phase2b?: TrainingPhase }) {
   const s = SUMMARY.training!;
   const key = s.eval_tables[0]?.join("_");
   if (!key) return null;
@@ -419,7 +454,8 @@ function Phase2Curve({ phase1, phase2 }: { phase1: TrainingPhase; phase2: Traini
     }));
   const series = [
     { name: "First run (512-game evaluations)", color: "#e8a3ad", points: split(from, phase2.start_update) },
-    { name: "Phase 2 (2,048-game evaluations)", color: "#d1495b", points: split(phase2.start_update, Infinity) },
+    { name: "Phase 2 (2,048-game evaluations)", color: "#d1495b", points: split(phase2.start_update, phase2b?.start_update ?? Infinity) },
+    ...(phase2b ? [{ name: "Phase 2b", color: "#9e2235", points: split(phase2b.start_update, Infinity) }] : []),
   ];
   return (
     <>
@@ -462,5 +498,219 @@ function LookaheadDiagram({ k, sims, minPrior }: { k: number; sims: number; minP
         </li>
       ))}
     </ol>
+  );
+}
+
+type StepFn = (key: string) => ImprovementStep | undefined;
+
+function RetuneSection({ step }: { step: StepFn }) {
+  const t = SUMMARY.lookahead_tuning!;
+  const base = t.variants.find((v) => v.key === "base") ?? t.variants[0];
+  const v = (key: string) => t.variants.find((x) => x.key === key);
+  // "Combined: turns2, setup" -> the variants' own labels.
+  const label = (x: { key: string; label: string }) =>
+    x.key === "combined" && x.label.includes(":")
+      ? `Combined: ${x.label.split(":")[1].split(",").map((k) => v(k.trim())?.label ?? k.trim()).join(" + ")}`
+      : x.label;
+  const before = step("phase2b_lookahead");
+  const after = step("phase2b_tuned");
+  const turns2 = v("turns2");
+  const setup = v("setup");
+  const ms = (x: { seconds: number; games: number }) => Math.round((1000 * x.seconds) / x.games);
+  const singles = t.variants.filter((x) => x.key !== base.key && x.key !== "combined").length;
+  return (
+    <section>
+      <SectionTitle
+        title="4 · Re-tuning the look-ahead"
+        sub={`Its settings had been chosen for the first agent. On the phase-2b network, ${singles} changes were tried on ${fmtInt(base.games)} tuning games each (not the evaluation games), against ${t.table.map(botLabel).join(", ")}.`}
+      />
+      <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr] lg:items-start">
+        <div className="card overflow-x-auto p-2 sm:p-4">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Change</th>
+                <th>Win rate</th>
+                <th>95% CI</th>
+                <th>vs before</th>
+                <th>Per game</th>
+              </tr>
+            </thead>
+            <tbody>
+              {t.variants.map((x) => (
+                <tr key={x.key} className={x.key === t.chosen.key ? "font-semibold" : ""}>
+                  <td>{label(x)}{x.key === t.chosen.key ? " (chosen)" : ""}</td>
+                  <td>{pct(x.win_rate, 1)}</td>
+                  <td>{pct(x.ci_low, 1)} – {pct(x.ci_high, 1)}</td>
+                  <td>{x.key === base.key ? "–" : pts(x.win_rate - base.win_rate)}</td>
+                  <td>{ms(x)} ms</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="px-2 pb-1 pt-3 text-xs text-muted">
+            The same games for every row. Changes that gained at least half a point were then combined, and the best
+            row was kept.
+          </p>
+        </div>
+        <div className="prose-body">
+          {turns2 && (
+            <p>
+              One change stood out: <strong>imagining two rounds of opponents&apos; turns</strong> instead of one (
+              {pts(turns2.win_rate - base.win_rate)}). Some moves probably pay off only a turn later, like a
+              development card, which can&apos;t be played on the turn it&apos;s bought, or a road towards a
+              settlement spot.
+            </p>
+          )}
+          <p>
+            {setup && (
+              <>
+                Playing the opening placements to the end of setup helped a little ({pts(setup.win_rate - base.win_rate)}),
+                but added nothing on top of two turns.{" "}
+              </>
+            )}
+            More imagined futures and a wider shortlist barely moved the result, and letting the agent&apos;s own network
+            play the opponents was slower and no better.
+          </p>
+          {before && after && (
+            <p>
+              Looking two turns ahead doubles the time per game. On the evaluation games it takes phase 2b from{" "}
+              {pct(before.win_rate)} to <strong>{pct(after.win_rate)}</strong> ({pts(after.win_rate - before.win_rate)}).
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function DistillSection({ step, runs }: { step: StepFn; runs: DistillRun[] }) {
+  const r1 = runs.find((d) => d.key === "distill_r1")!;
+  const r2 = runs.find((d) => d.key === "distill_r2");
+  const soft = runs.find((d) => d.key === "distill_r1_soft");
+  const g = r1.generation[0];
+  const h0 = r1.history[0];
+  const h1 = r1.history[r1.history.length - 1];
+  const searched = (key: string) => step(key)?.lookahead?.searched_frac;
+  const sims = step("distill_r1_tuned")?.lookahead?.sims ?? 16;
+  const rows = [
+    { key: "phase2b", name: "Phase 2b, before", alone: step("phase2b"), la: step("phase2b_tuned") },
+    { key: "r1", name: "Round 1", alone: step("distill_r1"), la: step("distill_r1_tuned") },
+    { key: "r2", name: "Round 2", alone: step("distill_r2"), la: step("distill_r2_tuned") },
+    { key: "soft", name: "Side test: moves kept", alone: step("distill_r1_soft"), la: step("distill_r1_soft_tuned") },
+  ].filter((r) => r.alone && r.la);
+  const before = step("phase2b_tuned");
+  const after = step("distill_r1_tuned");
+  const cards = [
+    {
+      title: "Play",
+      body: `${fmtInt(g.games)} games with the re-tuned look-ahead against all ten tables of three strategies, seats rotated (${g.hours.toFixed(1)} h).`,
+    },
+    {
+      title: "Record",
+      body: `${compact(g.rows)} decisions, ${compact(g.searched_rows)} of them searched: the position, the legal moves, the look-ahead's choice and every candidate's score. When a game ends, each of its decisions gets the result.`,
+    },
+    {
+      title: "Train",
+      body: `${r1.epochs} passes over the decisions (${Math.round(h1.minutes ?? 0)} min): choose what the look-ahead chose where it searched, keep the old choice elsewhere, and predict the game's result with the value head.`,
+    },
+  ];
+  return (
+    <section>
+      <SectionTitle
+        title="5 · Learning from the look-ahead"
+        sub="The look-ahead finds better moves than the network alone. Can the network learn them? (Expert iteration, the idea behind AlphaZero's training.)"
+      />
+      <ol className="grid gap-3 md:grid-cols-3">
+        {cards.map((c, i) => (
+          <li key={c.title} className="card p-4">
+            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-accent/15 font-display text-sm font-semibold text-accent">
+              {i + 1}
+            </div>
+            <h3 className="mt-2 font-semibold">{c.title}</h3>
+            <p className="mt-1 text-sm leading-relaxed text-muted">{c.body}</p>
+          </li>
+        ))}
+      </ol>
+      {before && after && step("phase2b") && step("distill_r1") && (
+        <p className="mt-5 max-w-3xl text-muted">
+          With look-ahead, the new network went from {pct(before.win_rate)} to{" "}
+          <strong className="text-fg">{pct(after.win_rate)}</strong> ({pts(after.win_rate - before.win_rate)}) on the
+          evaluation games. On its own it barely moved ({pct(step("phase2b")!.win_rate)} →{" "}
+          {pct(step("distill_r1")!.win_rate)}). So what did it learn?
+        </p>
+      )}
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1.25fr_1fr] lg:items-start">
+        <div className="card overflow-x-auto p-2 sm:p-4">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Network</th>
+                <th>Alone</th>
+                <th>With look-ahead</th>
+                <th>Decisions searched</th>
+                <th>Moves changed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.key} className={r.la === after ? "font-semibold" : ""}>
+                  <td>{r.name}</td>
+                  <td>{pct(r.alone!.win_rate, 1)}</td>
+                  <td>{pct(r.la!.win_rate, 1)}</td>
+                  <td>{r.la!.lookahead.searched_frac != null ? pct(r.la!.lookahead.searched_frac, 0) : "–"}</td>
+                  <td>{r.la!.lookahead.changed_frac != null ? pct(r.la!.lookahead.changed_frac, 0) : "–"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="px-2 pb-1 pt-3 text-xs text-muted">
+            Evaluation games, all with the re-tuned look-ahead. &quot;Decisions searched&quot;: share of the
+            agent&apos;s decisions where the look-ahead compared two or more moves. &quot;Moves changed&quot;: where
+            it overrode the network.
+          </p>
+        </div>
+        <div className="prose-body">
+          <h3>Not what I expected</h3>
+          <p>
+            On held-out games the new network picks the look-ahead&apos;s move as often as before (
+            {pct(h0.agree_with_lookahead)} → {pct(h1.agree_with_lookahead)}). Most overrides are close calls that{" "}
+            {sims} imagined futures can&apos;t separate reliably, so there is no consistent rule to learn. Two other
+            things changed: the value head predicts game results better (squared error {h0.value_mse.toFixed(3)} →{" "}
+            {h1.value_mse.toFixed(3)}), and the network now gives more weight to the moves the look-ahead tends to
+            prefer, so they make the shortlist more often
+            {searched("distill_r1_tuned") != null && searched("phase2b_tuned") != null && (
+              <>
+                : the look-ahead searched {pct(searched("distill_r1_tuned")!, 0)} of decisions instead of{" "}
+                {pct(searched("phase2b_tuned")!, 0)}
+              </>
+            )}
+            .
+          </p>
+          {soft && step("distill_r1_soft_tuned") && before && (
+            <p>
+              Which one mattered? A side test retrained round 1 on the same games with soft targets: each
+              candidate&apos;s probability moves by how much better it scored, so small differences barely count. It
+              learned the same value head (error {soft.history[soft.history.length - 1].value_mse.toFixed(3)}) but kept
+              the old network&apos;s choices. Its look-ahead searched{" "}
+              {pct(searched("distill_r1_soft_tuned") ?? 0, 0)} of decisions and won{" "}
+              {pct(step("distill_r1_soft_tuned")!.win_rate)}, no better than phase 2b&apos;s {pct(before.win_rate)}.{" "}
+              <strong>The gain came from better shortlists, not from better judgement of positions.</strong>
+            </p>
+          )}
+          {r2 && step("distill_r2_tuned") && (
+            <p>
+              A second round started from round 1&apos;s network and learned from both rounds&apos; games,{" "}
+              {fmtInt(r2.generation.reduce((n, x) => n + x.games, 0))} in all. It pushed the same effect too far: the
+              look-ahead searched {pct(searched("distill_r2_tuned") ?? 0, 0)} of decisions and won{" "}
+              {pct(step("distill_r2_tuned")!.win_rate)}, less than round 1. Probably, with only {sims} imagined futures
+              per move, searching almost every decision lets more moves win on lucky futures. Round 1&apos;s network,
+              with the re-tuned look-ahead, is the published agent.
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }

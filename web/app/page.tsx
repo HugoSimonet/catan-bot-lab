@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import ReplayPlayer from "@/components/ReplayPlayer";
 import { WinRateBars } from "@/components/charts";
-import { FEATURED, SUMMARY, strategyRows } from "@/lib/data";
+import { FEATURED, SUMMARY, finalStep, mainSteps, strategyRows } from "@/lib/data";
 import { botColor, botLabel, compact, fmtInt, pct } from "@/lib/theme";
 
 export default function Home() {
@@ -10,8 +10,9 @@ export default function Home() {
   const strategies = strategyRows();
   const best = strategies[0];
   const headline = s.evaluation?.[0];
-  const steps = s.improvements?.steps ?? [];
-  const improved = steps.length > 1 ? { from: steps[0], to: steps[steps.length - 1] } : null;
+  const steps = mainSteps();
+  const last = finalStep();
+  const improved = steps.length > 1 && last && last !== steps[0] ? { from: steps[0], to: last } : null;
 
   return (
     <div className="flex flex-col gap-16">
@@ -69,8 +70,8 @@ export default function Home() {
           matchup rotates seats and reuses the same boards and dice, so comparisons are fair and tight.
         </Step>
         <Step n={3} title="An AI that finds its own way">
-          A PPO agent with action masking trains through a curriculum, a self-play league and a second phase
-          against the strategies it struggles with most, then imagines the next turn before uncertain moves.
+          A PPO agent with action masking trains through a curriculum, a self-play league and more practice
+          against the strategies it struggles with most. Before uncertain moves it imagines the next two turns.
         </Step>
       </section>
 
@@ -109,12 +110,12 @@ export default function Home() {
       {improved && (
         <section className="card grid gap-6 p-5 sm:p-7 md:grid-cols-[1.3fr_1fr] md:items-center">
           <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-accent">Round two</p>
+            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-accent">After the first run</p>
             <h2 className="mt-1 font-display text-2xl font-semibold">Making it stronger</h2>
             <p className="mt-2 leading-relaxed text-muted">
               The first training run left the AI just behind the best strategy. A diagnosis of what it was practising
-              against led to a second, focused training phase, and a look-ahead now imagines the next turn before
-              uncertain moves.
+              against led to more focused training, a look-ahead now imagines the next two turns before uncertain
+              moves, and the network learned from the look-ahead&apos;s own games.
             </p>
             <Link href="/improving/" className="link mt-3 inline-block text-sm font-semibold">how it got better →</Link>
           </div>

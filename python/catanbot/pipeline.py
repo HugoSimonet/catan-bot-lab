@@ -6,12 +6,12 @@
     python -m catanbot.pipeline evaluate --checkpoint runs/main/checkpoints/latest.pt --games 40000
     python -m catanbot.pipeline style --checkpoint runs/main/checkpoints/latest.pt
     python -m catanbot.pipeline replays [--checkpoint ...]
-    python -m catanbot.pipeline improvements --before runs/main/checkpoints/latest.pt \\
-        --checkpoint runs/phase2/checkpoints/latest.pt --games 40000
+    python -m catanbot.pipeline improvements [--spec configs/improvements.yaml]
     python -m catanbot.pipeline lookahead --checkpoint runs/main/checkpoints/latest.pt --games 8192
+    python -m catanbot.pipeline tune --checkpoint runs/phase2b/checkpoints/latest.pt --games 16384
     python -m catanbot.pipeline export
 
-Add ``--lookahead`` (optionally with JSON overrides, e.g. ``--lookahead '{"sims": 32}'``)
+Add ``--lookahead`` (optionally ``tuned`` or JSON overrides, e.g. ``--lookahead '{"sims": 32}'``)
 to evaluate/style/replays/agent to play the agent with decision-time look-ahead.
 
 Outputs go to ``results/`` (small JSON summaries; raw per-game data in
@@ -182,38 +182,62 @@ def _baseline(bot: str, table: list[str], games: int, seed: int = EVAL_SEED) -> 
     return {"bot": bot, "win_rate": bw / bn, "ci_low": lo, "ci_high": hi, "games": bn}
 
 
-def improvements(before: str, after: str | None, games: int, lookahead: LookaheadConfig,
-                 seed: int = FRESH_SEED) -> dict:
-    """Each improvement step on the same top-3 table and the same seeds.
+def same_settings(stored: dict, checkpoint: str, games: int, seed: int, la: LookaheadConfig | None) -> bool:
+    """Whether a stored result was produced with these settings.
 
-    Steps already in results/improvements.json with the same checkpoint, games,
-    seed and look-ahead settings are reused, and the phase-2 steps are skipped
-    while ``after`` is None, so the phase-1 steps can be computed early.
+    Look-ahead options added after a result was stored count as matching when
+    they still have their default value, which reproduces the old behaviour.
     """
+    if (stored.get("checkpoint"), stored.get("requested_games"), stored.get("seed")) != (checkpoint, games, seed):
+        return False
+    old = stored.get("config")
+    if la is None or old is None:
+        return la is None and old is None
+    default = asdict(LookaheadConfig())
+    return all(old.get(k, default[k]) == v for k, v in asdict(la).items())
+
+
+def improvements(spec_path: str = "configs/improvements.yaml") -> dict:
+    """Each improvement step in ``spec_path`` on the same top-3 table and the same seeds."""
+    spec = yaml.safe_load(Path(spec_path).read_text())
+    games, seed = spec["games"], spec["seed"]
     top = _top3()
-    plan = [("phase1", "First agent (8,000 updates)", before, None),
-            ("phase1_lookahead", "First agent + look-ahead", before, lookahead),
-            ("phase2", "After phase-2 training", after, None),
-            ("phase2_lookahead", "Phase 2 + look-ahead", after, lookahead)]
     prev = {st["key"]: st for st in (_load(RESULTS / "improvements.json") or {}).get("steps", [])}
     steps = []
-    for key, label, ckpt, la in plan:
-        if ckpt is None:
+    for st in spec["steps"]:
+        key, label, ckpt = st["key"], st["label"], st["checkpoint"]
+        if not Path(ckpt).exists():
+            print(f"{label:34s} skipped: {ckpt} doesn't exist yet")
             continue
-        settings = {"checkpoint": ckpt, "requested_games": games, "seed": seed,
-                    "config": asdict(la) if la else None}
+        if st.get("lookahead") == "tuned":
+            la = tuned_lookahead()
+            if la is None:
+                print(f"{label:34s} skipped: no tuned look-ahead settings yet (`pipeline tune`)")
+                continue
+        else:
+            la = LookaheadConfig(**st["lookahead"]) if "lookahead" in st else None
         old = prev.get(key)
-        if old and all(old.get(k) == v for k, v in settings.items()):
-            print(f"{label:28s} reused: {100 * old['win_rate']:.2f}%")
-            steps.append({**old, "label": label})
+        if not (old and same_settings(old, ckpt, games, seed, la)):
+            # Another step may have measured exactly this (e.g. tuning kept the defaults).
+            old = next((s for s in [*steps, *prev.values()] if same_settings(s, ckpt, games, seed, la)), None)
+        if old:
+            print(f"{label:34s} reused: {100 * old['win_rate']:.2f}%")
+            steps.append({**old, "key": key, "label": label, "ablation": bool(st.get("ablation"))})
             continue
         net = load_policy(ckpt, DEVICE)
         r = evaluate(net, top, games=games, num_envs=512, device=DEVICE, lookahead=la, seed=seed)
-        print(f"{label:28s} {r.line()} ({r.seconds:.0f}s)")
-        steps.append({"key": key, "label": label, **settings, "games": r.games,
+        print(f"{label:34s} {r.line()} ({r.seconds:.0f}s)")
+        steps.append({"key": key, "label": label, "ablation": bool(st.get("ablation")), "checkpoint": ckpt,
+                      "requested_games": games, "seed": seed,
+                      "config": asdict(la) if la else None, "games": r.games,
                       "win_rate": r.win_rate, "ci_low": r.ci_low, "ci_high": r.ci_high, "avg_vp": r.avg_vp,
                       "opponent_win_rate": r.opponent_win_rate, "seat_win_rate": r.seat_win_rate,
                       "seconds": r.seconds, "lookahead": r.lookahead})
+        # Save after every step, so an interrupted run keeps what it measured.
+        _dump(RESULTS / "improvements.json", {**(_load(RESULTS / "improvements.json") or {}), "table": top,
+                                              "steps": steps + [s for k, s in prev.items()
+                                                                if k not in {x["key"] for x in steps}],
+                                              "seed": seed})
     out = {"table": top, "steps": steps, "baseline": _baseline(top[0], top, games, seed), "seed": seed}
     _dump(RESULTS / "improvements.json", out)
     return out
@@ -234,6 +258,88 @@ LOOKAHEAD_VARIANTS: list[tuple[str, str, dict | None]] = [
      {"horizon": "turn", "k": 4, "sims": 16, "min_prior": 0.02}),
     ("final", "Next turn, wider shortlist (final)", {}),
 ]
+
+
+#: Round two of look-ahead tuning (`pipeline tune`): one change at a time from the defaults,
+#: then the helpful ones combined. (key, label, LookaheadConfig overrides)
+TUNE_VARIANTS: list[tuple[str, str, dict]] = [
+    ("base", "Settings from round one", {}),
+    ("sims32", "32 imagined futures per move", {"sims": 32}),
+    ("wide", "Wider shortlist (10 moves, down to 0.2%)", {"k": 10, "min_prior": 0.002}),
+    ("setup", "Opening placements played to the end of setup", {"setup_k": 12, "past_setup": True}),
+    ("mixed", "Stand-in opponents: a mix of all five strategies",
+     {"opponent": "balanced,ows,road_builder,dev_rush,port_master"}),
+    ("turns2", "Two turns ahead", {"turns": 2}),
+    ("policy", "Its own network plays the opponents", {"opponent": "policy"}),
+]
+TUNING = RESULTS / "lookahead_tuning.json"
+#: A change is kept if it beats the base settings by at least this much on the tuning games.
+TUNE_MIN_GAIN = 0.005
+
+
+def tuned_lookahead() -> LookaheadConfig | None:
+    """The look-ahead settings chosen by `pipeline tune` (None before it has run)."""
+    t = _load(TUNING)
+    return LookaheadConfig(**t["chosen"]["overrides"]) if t and t.get("chosen") else None
+
+
+def lookahead_from_arg(arg: str) -> LookaheadConfig:
+    """'tuned' (from `pipeline tune`), 'default', or JSON overrides of LookaheadConfig."""
+    if arg == "tuned":
+        la = tuned_lookahead()
+        if la is None:
+            raise SystemExit(f"{TUNING} has no chosen settings yet: run `pipeline tune` first")
+        return la
+    return LookaheadConfig() if arg == "default" else LookaheadConfig(**json.loads(arg))
+
+
+def tune_lookahead(checkpoint: str, games: int = 16_384, seed: int = EVAL_SEED) -> dict:
+    """Try each change in TUNE_VARIANTS on the tuning games, combine the helpful ones, keep the best.
+
+    Results are saved after every variant and reused on a rerun with the same
+    checkpoint, games and seed, so an interrupted run resumes where it stopped.
+    """
+    top = _top3()
+    prev = _load(TUNING) or {}
+    same = (prev.get("checkpoint"), prev.get("requested_games"), prev.get("seed")) == (checkpoint, games, seed)
+    done = {v["key"]: v for v in prev.get("variants", [])} if same else {}
+    out = {"checkpoint": checkpoint, "requested_games": games, "seed": seed, "table": top, "variants": [],
+           "chosen": None}
+    net = None
+
+    def run(key: str, label: str, overrides: dict) -> dict:
+        nonlocal net
+        old = done.get(key)
+        if old and old["overrides"] == overrides:
+            print(f"{label:52s} reused: {100 * old['win_rate']:.2f}%")
+            out["variants"].append(old)
+            return old
+        net = net or load_policy(checkpoint, DEVICE)
+        r = evaluate(net, top, games=games, num_envs=512, device=DEVICE, lookahead=LookaheadConfig(**overrides),
+                     seed=seed)
+        print(f"{label:52s} {r.line()} ({r.seconds / 60:.0f} min)", flush=True)
+        row = {"key": key, "label": label, "overrides": overrides, "games": r.games, "win_rate": r.win_rate,
+               "ci_low": r.ci_low, "ci_high": r.ci_high, "seconds": r.seconds, "lookahead": r.lookahead}
+        out["variants"].append(row)
+        _dump(TUNING, out)
+        return row
+
+    rows = [run(*v) for v in TUNE_VARIANTS]
+    base = rows[0]
+    helpful = sorted((r for r in rows[1:] if r["win_rate"] - base["win_rate"] >= TUNE_MIN_GAIN),
+                     key=lambda r: -r["win_rate"])
+    if len(helpful) >= 2:
+        merged: dict = {}
+        for r in reversed(helpful):  # the best change wins any conflict
+            merged.update(r["overrides"])
+        rows.append(run("combined", "Combined: " + ", ".join(r["key"] for r in helpful), merged))
+    best = max(rows, key=lambda r: r["win_rate"])
+    out["chosen"] = {"key": best["key"], "label": best["label"], "overrides": best["overrides"],
+                     "win_rate": best["win_rate"]}
+    out["variants"] = rows
+    _dump(TUNING, out)
+    print(f"chosen: {best['label']} {best['overrides']} ({100 * best['win_rate']:.2f}%)")
+    return out
 
 
 def lookahead_sweep(checkpoint: str, games: int) -> dict:
@@ -259,10 +365,8 @@ def evaluate_checkpoint(checkpoint: str, games: int, lookahead: LookaheadConfig 
     rows = []
     tables = [top] + [list(c) for c in itertools.combinations(STRATEGIES, 3) if list(c) != top]
     # The improvements step may already have played the top-3 table with these exact settings.
-    settings = {"checkpoint": checkpoint, "requested_games": games, "seed": seed,
-                "config": asdict(lookahead) if lookahead else None}
     done = next((st for st in (_load(RESULTS / "improvements.json") or {}).get("steps", [])
-                 if all(st.get(k) == v for k, v in settings.items()) and "seat_win_rate" in st), None)
+                 if same_settings(st, checkpoint, games, seed, lookahead) and "seat_win_rate" in st), None)
     for i, table in enumerate(tables):
         n = games if i == 0 else max(500, games // 10)
         base = _baseline(top[0], table, n, seed)
@@ -499,10 +603,10 @@ def export() -> dict:
         summary["sweeps"] = [{k: s[k] for k in ("preset", "param", "label", "default", "points")} for s in sw]
 
     # Training metrics: refresh the committed copies from the run folders when present.
-    # Phase 2 continues from phase 1's final weights, so its updates are appended.
+    # Phase 2 continues from phase 1's final weights (and phase 2b from phase 2's), so their updates are appended.
     recs = []
     phases = []
-    for run in ("main", "phase2"):
+    for run in ("main", "phase2", "phase2b"):
         metrics_path = RESULTS / "training" / f"{run}_metrics.jsonl"
         run_metrics = Path(f"runs/{run}/metrics.jsonl")
         if run_metrics.exists():
@@ -560,6 +664,20 @@ def export() -> dict:
     if las:
         games += sum(v["games"] for v in las["variants"])
         summary["lookahead_variants"] = las
+    tun = _load(RESULTS / "lookahead_tuning.json")
+    if tun:
+        games += sum(v["games"] for v in tun["variants"])
+        summary["lookahead_tuning"] = {
+            "checkpoint": tun["checkpoint"], "table": tun["table"], "seed": tun["seed"], "chosen": tun["chosen"],
+            "variants": [{k: v[k] for k in ("key", "label", "overrides", "games", "win_rate", "ci_low", "ci_high",
+                                            "seconds")}
+                         | {"searched_frac": v["lookahead"].get("searched_frac"),
+                            "changed_frac": v["lookahead"].get("changed_frac")} for v in tun["variants"]]}
+    rounds = _distill_rounds()
+    if rounds:
+        # Count each round's generated games once (later rounds also train on earlier rounds' games).
+        games += sum(g["games"] for g in {g["checkpoint"]: g for r in rounds for g in r["generation"]}.values())
+        summary["distill"] = rounds
     imp = _load(RESULTS / "improvements.json")
     if imp:
         games += sum(st["games"] for st in imp["steps"]) + imp["baseline"]["games"]
@@ -586,6 +704,25 @@ def export() -> dict:
     return summary
 
 
+def _distill_rounds() -> list[dict]:
+    """Learning-from-look-ahead runs (``runs/distill_*/distill.json``), slimmed into results/training/."""
+    out_dir = RESULTS / "training"
+    for src in sorted(Path("runs").glob("distill_*/distill.json")):
+        d = json.loads(src.read_text())
+        gens = d["generation"] if isinstance(d["generation"], list) else [d["generation"]]
+        slim = {"key": src.parent.name, "init": d["init"], "train_rows": d["train_rows"],
+                "tau": d.get("tau"), "epochs": d.get("epochs", len(d["history"]) - 1),
+                "history": d["history"],
+                "generation": [{"checkpoint": g["checkpoint"], "games": g["games"], "rows": g["rows"],
+                                "searched_rows": g["searched_rows"], "hours": g["seconds"] / 3600,
+                                "turns": g["lookahead"].get("turns", 1),
+                                "searched_frac": g["lookahead_stats"]["searched_frac"],
+                                "changed_frac": g["lookahead_stats"]["changed_frac"]} for g in gens if g]}
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f"{src.parent.name}.json").write_text(json.dumps(slim, indent=1))
+    return [json.loads(f.read_text()) for f in sorted(out_dir.glob("distill_*.json"))]
+
+
 def _split_table(key: str) -> list[str]:
     """'balanced_ows_road_builder' -> ['balanced', 'ows', 'road_builder']."""
     names = ["road_builder", "dev_rush", "port_master", "balanced", "ows", "greedy", "random"]
@@ -609,17 +746,17 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("step", choices=["bench", "tournament", "sweeps", "evaluate", "style", "replays", "export",
-                                     "agent", "improvements", "lookahead"],
+                                     "agent", "improvements", "lookahead", "tune"],
                     help="'agent' = evaluate + style + replays + export for --checkpoint")
     ap.add_argument("--seeds", type=int, default=250_000)
     ap.add_argument("--games", type=int, default=40_000)
     ap.add_argument("--checkpoint")
-    ap.add_argument("--before", help="improvements: the checkpoint to compare against")
-    ap.add_argument("--seed", type=int, help="evaluation seed (default: 10,000,000; improvements: 50,000,000)")
+    ap.add_argument("--spec", default="configs/improvements.yaml", help="improvements: the steps to measure")
+    ap.add_argument("--seed", type=int, help="evaluation seed (default: 10,000,000)")
     ap.add_argument("--lookahead", nargs="?", const="{}", default=None, metavar="JSON",
-                    help="play the agent with look-ahead (optional JSON overrides of LookaheadConfig)")
+                    help="play the agent with look-ahead ('tuned', or JSON overrides of LookaheadConfig)")
     args = ap.parse_args()
-    la = LookaheadConfig(**json.loads(args.lookahead)) if args.lookahead is not None else None
+    la = lookahead_from_arg(args.lookahead) if args.lookahead is not None else None
     if args.step == "bench":
         bench()
     elif args.step == "tournament":
@@ -637,9 +774,11 @@ def main() -> None:
     elif args.step == "lookahead":
         lookahead_sweep(args.checkpoint, args.games)
     elif args.step == "improvements":
-        if not args.before:
-            raise SystemExit("--before is required (and --checkpoint for the phase-2 steps)")
-        improvements(args.before, args.checkpoint, args.games, la or LookaheadConfig(), args.seed or FRESH_SEED)
+        improvements(args.spec)
+    elif args.step == "tune":
+        if not args.checkpoint:
+            raise SystemExit("--checkpoint is required")
+        tune_lookahead(args.checkpoint, args.games, args.seed or EVAL_SEED)
     elif args.step == "agent":
         if not args.checkpoint:
             raise SystemExit("--checkpoint is required")

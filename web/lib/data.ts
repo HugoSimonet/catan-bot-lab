@@ -13,3 +13,18 @@ export const FEATURED: ReplayMeta | undefined = REPLAYS.find((r) => r.featured) 
 export function strategyRows() {
   return SUMMARY.tournament.bots.filter((b) => b.bot !== "random" && b.bot !== "greedy");
 }
+
+/** The improvement steps, without the side experiments (ablations). */
+export function mainSteps() {
+  return (SUMMARY.improvements?.steps ?? []).filter((st) => !st.ablation);
+}
+
+/** The published agent's step: the one the final evaluation played, else the best main step. */
+export function finalStep() {
+  const steps = mainSteps();
+  const ev = SUMMARY.evaluation?.[0];
+  const played = ev?.checkpoint
+    ? steps.find((st) => st.checkpoint === ev.checkpoint && (st.lookahead?.searched_frac != null) === !!ev.lookahead)
+    : undefined;
+  return played ?? [...steps].sort((a, b) => b.win_rate - a.win_rate)[0];
+}

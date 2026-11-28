@@ -41,7 +41,9 @@ class LookaheadConfig:
     threshold: float = 1.01     # search only when the top move's probability is below this (>1: always)
     min_prior: float = 0.005    # ignore candidates the policy gives less than this
     margin: float = 0.0         # required value gain over the policy's favourite
-    opponent: str = "balanced"  # stand-in bot for opponents in imagined futures
+    #: Stand-in for opponents in imagined futures: a bot spec, several separated by commas
+    #: (seat s of imagined game j gets spec (j + s) % n), or "policy" for the agent's own network.
+    opponent: str = "balanced"
     win: float = 1.0            # terminal values on the value head's scale
     loss: float = -1.0 / 3.0
     leaf_batch: int = 8192      # value-network batch size for leaves
@@ -52,10 +54,21 @@ class LookaheadConfig:
     #: "decision": score at the agent's very next decision (cheaper, but a move that keeps the
     #: turn going is then scored earlier in the game than "end turn").
     horizon: str = "turn"
-    max_own: int = 40           # turn horizon: cap on the agent's own moves per continuation
+    max_own: int = 40           # turn horizon: cap on the agent's own moves per turn
+    turns: int = 1              # turn horizon: score after the opponents have moved this many times
+    #: Opening placements (settlements and roads before the first roll): their own shortlist
+    #: size and number of futures (None = same as k / sims), and whether to play them through
+    #: to the end of the placement phase before scoring.
+    setup_k: int | None = None
+    setup_sims: int | None = None
+    past_setup: bool = False
 
     def label(self) -> str:
         return f"k{self.k}_s{self.sims}_t{self.threshold:g}_m{self.margin:g}"
+
+    @property
+    def setup_special(self) -> bool:
+        return self.setup_k is not None or self.setup_sims is not None or self.past_setup
 
 
 @torch.no_grad()
@@ -91,35 +104,63 @@ class Lookahead:
                obs: np.ndarray | None = None) -> np.ndarray:
         """Actions for games ``env_idx`` whose (masked) policy logits are ``logits``.
 
-        ``obs`` (the same rows' observations) is needed when ``cfg.phases`` is set.
+        ``obs`` (the same rows' observations) is needed when ``cfg.phases`` or the
+        opening-placement options are set. After the call, ``last_searched``,
+        ``last_cands`` and ``last_q`` describe each row's search (unsearched rows:
+        False, -1 and NaN).
         """
         c = self.cfg
         probs = torch.softmax(logits.float(), -1)
-        greedy = probs.argmax(-1)
-        actions = greedy.cpu().numpy().copy()
-        self.decisions += len(env_idx)
-        top_p, top_a = probs.topk(c.k, dim=-1)
+        actions = probs.argmax(-1).cpu().numpy().copy()
+        n = len(env_idx)
+        self.decisions += n
+        kmax = max(c.k, c.setup_k or c.k)
+        top_p, top_a = probs.topk(kmax, dim=-1)
         top_p, top_a = top_p.cpu().numpy(), top_a.cpu().numpy()
+        self.last_searched = np.zeros(n, dtype=bool)
+        self.last_cands = np.full((n, kmax), -1, dtype=np.int64)
+        self.last_q = np.full((n, kmax), np.nan, dtype=np.float32)
         eligible = top_p[:, 0] < c.threshold
-        if c.phases is not None:
+        if c.phases is not None or c.setup_special:
+            if obs is None:
+                raise ValueError("obs is required with cfg.phases or the opening-placement options")
             phase = obs[:, _PHASE_OFFSET:_PHASE_OFFSET + len(PHASES)].argmax(1)
+        if c.phases is not None:
             eligible &= np.isin(phase, [PHASES.index(x) for x in c.phases])
-        sel = np.nonzero(eligible)[0]
+        if c.setup_special:
+            setup = np.isin(phase, [PHASES.index("SetupSettlement"), PHASES.index("SetupRoad")])
+            groups = [(eligible & ~setup, c.k, c.sims, False),
+                      (eligible & setup, c.setup_k or c.k, c.setup_sims or c.sims, c.past_setup)]
+        else:
+            groups = [(eligible, c.k, c.sims, False)]
+        for rows, k, sims, past_setup in groups:
+            self._search(raw_env, env_idx, np.nonzero(rows)[0], top_p[:, :k], top_a[:, :k], sims,
+                         past_setup, actions)
+        return actions
+
+    def _search(self, raw_env, env_idx: np.ndarray, sel: np.ndarray, top_p: np.ndarray, top_a: np.ndarray,
+                sims: int, past_setup: bool, actions: np.ndarray) -> None:
+        """Search rows ``sel`` (with at least two plausible candidates) and update ``actions``."""
+        c = self.cfg
+        k = top_a.shape[1]
         if len(sel) == 0:
-            return actions
+            return
         cands = np.where(top_p[sel] >= c.min_prior, top_a[sel], -1)
         cands[:, 0] = top_a[sel, 0]
         # Candidates are contiguous from the left (top-k is sorted by probability).
         many = (cands >= 0).sum(1) >= 2
         sel, cands = sel[many], cands[many]
         if len(sel) == 0:
-            return actions
+            return
         self.calls += 1
-        args = (env_idx[sel].tolist(), cands.reshape(-1).tolist(), c.k, c.sims, c.opponent)
+        policy_opponents = c.opponent == "policy"
+        stand_in = "balanced" if policy_opponents else c.opponent
+        args = (env_idx[sel].tolist(), cands.reshape(-1).tolist(), k, sims, stand_in)
         seed = self.seed * 1_000_003 + self.calls
         if c.horizon == "turn":
-            run = raw_env.rollouts(*args, seed=seed, win=c.win, loss=c.loss, max_own=c.max_own)
-            # The agent plays out its turn in every imagined continuation with its own policy.
+            run = raw_env.rollouts(*args, seed=seed, win=c.win, loss=c.loss, max_own=c.max_own, turns=c.turns,
+                                   past_setup=past_setup, policy_opponents=policy_opponents)
+            # The agent (and with opponent="policy", everyone) plays on with the policy.
             while True:
                 ids, p_obs, p_mask = run.pending()
                 if len(ids) == 0:
@@ -128,6 +169,8 @@ class Lookahead:
                 run.step(ids.tolist(), acts.tolist())
             obs, mask, slot, term, count = run.leaves()
         elif c.horizon == "decision":
+            if policy_opponents or c.turns != 1 or past_setup:
+                raise ValueError("the decision horizon supports none of: opponent='policy', turns, past_setup")
             obs, mask, slot, term, count = raw_env.search(*args, seed=seed, win=c.win, loss=c.loss)
         else:
             raise ValueError(f"unknown horizon {c.horizon!r}")
@@ -135,15 +178,16 @@ class Lookahead:
         if len(slot):
             v = values_of(self.net, obs, mask, self.device, c.leaf_batch)
             np.add.at(total, slot, v)
-        q = np.where(count > 0, total / np.maximum(count, 1), -np.inf).reshape(len(sel), c.k)
+        q = np.where(count > 0, total / np.maximum(count, 1), -np.inf).reshape(len(sel), k)
         best = q.argmax(1)
         gain = q[np.arange(len(sel)), best] - q[:, 0]
         switch = (best != 0) & (gain > c.margin)
-        chosen = np.where(switch, cands[np.arange(len(sel)), best], cands[:, 0])
-        actions[sel] = chosen
+        actions[sel] = np.where(switch, cands[np.arange(len(sel)), best], cands[:, 0])
         self.searched += len(sel)
         self.changed += int(switch.sum())
-        return actions
+        self.last_searched[sel] = True
+        self.last_cands[sel, :k] = cands
+        self.last_q[sel, :k] = np.where(np.isfinite(q), q, np.nan)
 
     def stats(self) -> dict:
         return {"decisions": self.decisions, "searched": self.searched, "changed": self.changed,

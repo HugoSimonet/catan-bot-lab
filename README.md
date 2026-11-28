@@ -17,8 +17,8 @@ early on, and after that only for winning.
 | **Engine** | Rust, full 4-player base game (bank and harbour trades), **~43,000 random games/s** and **~9,700 strategy-bot games/s** on a 6-core desktop |
 | **Strategies** | Ore-Wheat-Sheep, Road Builder, Dev-Card Rush, Port Master and Balanced, as one parameterised heuristic bot |
 | **Simulation** | Seat rotation + common random numbers + Wilson confidence intervals; **2,000,000-game** headline tournament |
-| **Learning** | PPO with action masking and a graph network over the board, per-seat GAE, curriculum then league with prioritised fictitious self-play, then a focused second phase (PyTorch, one GTX 1660 Ti) |
-| **Look-ahead** | Decision-time search: each plausible move is played to the agent's next turn in imagined futures (hidden cards re-dealt, dice re-seeded) and scored by the agent's value network; simulated in Rust |
+| **Learning** | PPO with action masking and a graph network over the board, per-seat GAE, curriculum then league with prioritised fictitious self-play, then focused second phases and fine-tuning on its own look-ahead's games (PyTorch, one GTX 1660 Ti) |
+| **Look-ahead** | Decision-time search: each plausible move is played two turns ahead in imagined futures (hidden cards re-dealt, dice re-seeded) and scored by the agent's value network; simulated in Rust |
 | **Website** | Static Next.js site with an interactive replay viewer, deployed on Vercel ([live](https://catan-bot-lab.vercel.app), source in `web/`) |
 
 ## Results
@@ -53,26 +53,35 @@ Coordinate-ascent tuning (about 8 million games) with each strategy's resource p
 
 ### The learning agent
 
-Two training phases on one GTX 1660 Ti:
+Three training phases on one GTX 1660 Ti, then fine-tuning on its own look-ahead's games:
 - 8,000 PPO updates: 262 million decisions over 2.6 million games, 16 hours;
-- then 3,000 updates focused on the strategy bots it was losing to: 197 million decisions over 2.1 million games, 8 hours.
+- 3,000 updates focused on the strategy bots it was losing to (phase 2): 197 million decisions over 2.1 million
+  games, 8 hours;
+- 3,000 more of the same at a lower learning rate (phase 2b): 197 million decisions over 2.0 million games, 8 hours;
+- fine-tuning on 200,000 games played with the look-ahead (4.3 hours to play them, 13 minutes to train).
 
-At play time it can also look ahead before uncertain moves. Each step below plays the same 40,448 games against
-the three strongest tuned strategies, all seats rotated, on seeds the look-ahead settings were never tuned on:
+At play time it also looks ahead before uncertain moves. Each step below plays the same 40,448 games against
+the three strongest tuned strategies, all seats rotated, on seeds no setting was ever tuned on:
 
 | Agent (same 40,448 games) | Win rate | 95% CI |
 |---|---|---|
 | First run (8,000 updates) | 24.0% | 23.6–24.4% |
 | First run + look-ahead | 31.4% | 30.9–31.8% |
 | After phase 2 | 29.8% | 29.4–30.2% |
-| **Phase 2 + look-ahead** | **36.1%** | 35.6–36.6% |
+| Phase 2 + look-ahead | 36.1% | 35.6–36.6% |
+| After phase 2b | 31.9% | 31.5–32.4% |
+| Phase 2b + look-ahead | 37.9% | 37.5–38.4% |
+| Phase 2b + re-tuned look-ahead (two turns ahead) | 40.1% | 39.6–40.5% |
+| Learned from its look-ahead | 32.5% | 32.0–32.9% |
+| **Learned from its look-ahead + look-ahead** | **43.1%** | 42.6–43.5% |
+| A second round of learning + look-ahead | 41.7% | 41.2–42.1% |
 | *Balanced in the agent's seat* | *28.9%* | *28.5–29.4%* |
 
-**It now beats the best strategy.** In the final agent's games, the three bots win 24.8% (Balanced),
-21.9% (Ore-Wheat-Sheep) and 17.2% (Road Builder). The tuned Balanced bot, put in the agent's seat against the same
-opponents, wins 28.9%, and the confidence intervals don't overlap. Across all ten tables of three strategies,
-the final agent averages 38.3% (the first agent averaged 26.0%). It is above break-even at every table, clearly
-ahead of Balanced-in-its-seat at five, and level with it at the other five.
+**It beats the best strategy at every table.** In the final agent's games against the top three, the bots win
+21.6% (Balanced), 20.5% (Ore-Wheat-Sheep) and 14.8% (Road Builder). The tuned Balanced bot, put in the agent's
+seat against the same opponents, wins 28.9%. Across all ten tables of three strategies, the final agent averages
+44.7% against 34.7% for Balanced in its seat (the first agent averaged 26.0%), and it is ahead at all ten tables
+with non-overlapping confidence intervals.
 
 **What made the difference** ([full story](https://catan-bot-lab.vercel.app/improving/)):
 
@@ -80,23 +89,31 @@ ahead of Balanced-in-its-seat at five, and level with it at the other five.
   agent, which it already beat about half the time. It finished ahead of Balanced in only 38% of its
   games, and of Road Builder in 42%. Phase 2 gave 75% of the seats to strategy bots, picked by prioritised
   fictitious self-play. Over its last 100 updates it finished ahead of Balanced in 46% of its training games and
-  of Road Builder in 55%.
-- **Look-ahead.** Before a decision with two or more plausible moves, each candidate is played to the agent's
-  next turn in 16 imagined futures and scored by its own value network. It adds about 6–7 points with either
-  network and overrides the policy on 14% of decisions. The first version scored moves at the agent's very next
-  decision and gained almost nothing.
+  of Road Builder in 55%. Phase 2b, the same recipe at a lower learning rate, added another 2.1 points.
+- **Look-ahead.** Before a decision with two or more plausible moves, each candidate is played forward in 16
+  imagined futures and scored by the agent's own value network. It adds 6–8 points to every network. The first
+  version scored moves at the agent's very next decision and gained almost nothing.
+- **Re-tuning the look-ahead.** Six changes were tried on the phase-2b network, on separate tuning games. Only
+  one helped clearly: imagining two rounds of opponents' turns instead of one (+2.7 points). More imagined
+  futures, a wider shortlist, and the agent's own network or a mix of strategies as stand-in opponents did not.
+- **Learning from the look-ahead.** The network was fine-tuned on 200,000 games played with the look-ahead, to
+  pick its choices and predict each game's result. That added 3.0 points with look-ahead, but almost nothing on
+  its own. It didn't learn the look-ahead's picks (it agreed with them on 57.6% of held-out decisions before and
+  after). Instead it began to give weight to the moves the look-ahead tends to prefer, so the look-ahead
+  searched 64% of decisions instead of 30%. A side test with soft targets learned the same value head but kept
+  the old choices, and gained nothing (39.8%). A second round pushed the search to 86% of decisions and lost 1.4
+  points, so round 1 is the published agent.
 
-**What it learned.** Nobody showed it a strategy. It settled on a hybrid of Ore-Wheat-Sheep and
-Dev-Card Rush, and the second phase pushed it further that way:
+**What it learned.** Nobody showed it a strategy. It settled on a hybrid of Ore-Wheat-Sheep and Dev-Card Rush:
 
 - it opens heavier on ore and wheat than Balanced (49% of opening production vs 40%);
-- it buys 7.6 dev cards a game (Dev-Card Rush 7.8, Balanced 1.7);
-- it holds Largest Army at the end of 58% of its games;
-- it builds its first city around turn 32, ten turns before Balanced;
-- it almost ignores Longest Road (7% of games vs 29% for Balanced).
+- it buys 6.6 dev cards a game (Dev-Card Rush 7.8, Balanced 1.7);
+- it holds Largest Army at the end of 52% of its games;
+- it builds its first city around turn 30, twelve turns before Balanced;
+- it mostly ignores Longest Road (11% of games vs 29% for Balanced).
 
-In the games it wins, its 10 points come on average from cities (4.8 VP), hidden VP cards (2.0) and
-Largest Army (1.6).
+In the games it wins, its 10 points come on average from cities (5.1 VP), hidden VP cards (1.7), Largest Army
+(1.5) and settlements (1.3).
 <!-- RESULTS:END -->
 
 Full charts: the [website](https://catan-bot-lab.vercel.app/results/) and the notebooks in [`notebooks/`](notebooks/).
@@ -131,13 +148,16 @@ seats and dice in parallel and only returns to Python when a network has to deci
 decisions into a trajectory for GAE. Training runs as a curriculum (random → weaker strategies → all tuned
 strategies), then a league in which each opponent is a strategy bot, a frozen past copy of the agent, or the
 agent itself. Opponents are drawn with prioritised fictitious self-play. A second phase (`configs/phase2.yaml`)
-continues from the league's weights with most opponent seats given to the strategy bots it loses to.
+continues from the league's weights with most opponent seats given to the strategy bots it loses to, and phase 2b
+(`configs/phase2b.yaml`) continues it at a lower learning rate. Finally, `python/catanbot/distill.py` fine-tunes
+the network on games played with the look-ahead (expert iteration).
 
 **Look-ahead.** At decision time, each plausible move (up to six) is played forward in 16 imagined futures
 (`crates/catan-core/src/search.rs`, `python/catanbot/lookahead.py`). Each future re-deals what the agent can't
 see, so the search never peeks at real hidden cards or future dice, and every candidate gets the same futures.
 The agent finishes its turn with its own policy, the opponents are played by the Balanced bot as a stand-in,
-and the agent's value network scores the position at its next turn. A first version that scored moves at the
+and the agent's value network scores the position after two rounds of opponents' turns (re-tuned for the
+phase-2b network; the first version stopped at the agent's next turn). A first version that scored moves at the
 agent's very next decision gained almost nothing; playing every candidate to the same point is what made it
 work.
 
@@ -163,11 +183,16 @@ python -m catanbot.sweep tune                      # tune the strategies (~15 mi
 python -m catanbot.pipeline tournament --seeds 500000
 python -m catanbot.pipeline sweeps
 
-# Train and evaluate (~16 hours on a GTX 1660 Ti, resumable; step-by-step guide: docs/TRAINING.md)
+# Train (16 + 8 + 8 hours on a GTX 1660 Ti, resumable; step-by-step guide: docs/TRAINING.md)
 python -m catanbot.train --config configs/main.yaml
-python -m catanbot.pipeline evaluate --checkpoint runs/main/checkpoints/latest.pt --games 40000
-python -m catanbot.pipeline style    --checkpoint runs/main/checkpoints/latest.pt --games 8000
-python -m catanbot.pipeline replays  --checkpoint runs/main/checkpoints/latest.pt
+python -m catanbot.train --config configs/phase2.yaml
+python -m catanbot.train --config configs/phase2b.yaml
+# Re-tune the look-ahead (~4 h), learn from it (~7 h), measuring each step on fresh seeds; logs in logs/
+python -m catanbot.overnight tune
+python -m catanbot.overnight distill --round 1
+python -m catanbot.pipeline improvements        # every step in configs/improvements.yaml (reuses results)
+# Final agent: ten tables, play style, replays and the website data (~3 h)
+python -m catanbot.overnight final
 
 # Website data + site
 python -m catanbot.pipeline export

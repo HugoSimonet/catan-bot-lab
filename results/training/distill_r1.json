@@ -1,0 +1,64 @@
+{
+ "key": "distill_r1",
+ "init": "runs/phase2b/checkpoints/latest.pt",
+ "train_rows": 4173773,
+ "tau": null,
+ "epochs": 3,
+ "history": [
+  {
+   "epoch": 0,
+   "agree_with_lookahead": 0.5759330851812995,
+   "keeps_old_choice": 1.0,
+   "value_mse": 0.34518369281923467,
+   "rows": 85286
+  },
+  {
+   "epoch": 1,
+   "train_loss": 1.0287614239638565,
+   "train_ce": 1.0544174844854732,
+   "train_kl": 0.02675939572854666,
+   "train_value_mse": 0.3245087539642291,
+   "agree_with_lookahead": 0.5745533981977838,
+   "keeps_old_choice": 0.9960522126711239,
+   "value_mse": 0.3304692020062459,
+   "rows": 85286,
+   "minutes": 4.4176637927691145
+  },
+  {
+   "epoch": 2,
+   "train_loss": 0.9092287723040627,
+   "train_ce": 0.906287475545579,
+   "train_kl": 0.038072873480114976,
+   "train_value_mse": 0.3233741547642622,
+   "agree_with_lookahead": 0.575042037337779,
+   "keeps_old_choice": 0.9960522126711239,
+   "value_mse": 0.3304485024675247,
+   "rows": 85286,
+   "minutes": 8.803603374958039
+  },
+  {
+   "epoch": 3,
+   "train_loss": 0.8788132054873409,
+   "train_ce": 0.86920848946632,
+   "train_kl": 0.03850721058193339,
+   "train_value_mse": 0.3229963374551962,
+   "agree_with_lookahead": 0.5747977177677814,
+   "keeps_old_choice": 0.9972620184654568,
+   "value_mse": 0.32972662215680915,
+   "rows": 85286,
+   "minutes": 13.188769777615866
+  }
+ ],
+ "generation": [
+  {
+   "checkpoint": "runs/phase2b/checkpoints/latest.pt",
+   "games": 200000,
+   "rows": 4259059,
+   "searched_rows": 3480212,
+   "hours": 4.286060917642382,
+   "turns": 2,
+   "searched_frac": 0.3088199796685722,
+   "changed_frac": 0.13119894103602378
+  }
+ ]
+}

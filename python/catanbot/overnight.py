@@ -1,0 +1,141 @@
+"""Unattended runs for the next improvement rounds.
+
+Start one in PowerShell, close everything else, and read the log in ``logs/``
+afterwards. Finished steps are skipped, so running the same command again after
+an interruption resumes where it stopped.
+
+    python -m catanbot.overnight tune                # re-tune the look-ahead on the newest network (~5 h)
+    python -m catanbot.overnight distill --round 1   # learn from the look-ahead (~6 h)
+    python -m catanbot.overnight distill --round 2   # again, from round 1's network, on both rounds' games
+    python -m catanbot.overnight final               # full evaluation of the final agent + website data (~3 h)
+
+Every run ends by measuring the new steps of ``configs/improvements.yaml`` on
+the fresh evaluation games (``pipeline improvements``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+from catanbot import pipeline
+from catanbot.distill import generate, train
+
+#: The network the next rounds start from.
+BEST = "runs/phase2b/checkpoints/latest.pt"
+#: The published agent: round 1 of learning from the look-ahead, played with the tuned look-ahead.
+#: (Round 2 made the look-ahead search 86% of decisions and won less: 41.7% vs 43.1%.)
+FINAL = "runs/distill_r1/checkpoints/latest.pt"
+#: The fresh evaluation seeds of configs/improvements.yaml (look-ahead settings were tuned on others).
+FINAL_SEED = 50_000_000
+LOGS = Path("logs")
+
+
+class _Tee:
+    def __init__(self, *streams) -> None:
+        self.streams = streams
+
+    def write(self, s: str) -> int:
+        for st in self.streams:
+            st.write(s)
+            st.flush()
+        return len(s)
+
+    def flush(self) -> None:
+        for st in self.streams:
+            st.flush()
+
+
+def _log_to(name: str) -> None:
+    LOGS.mkdir(exist_ok=True)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    f = open(LOGS / f"{name}.log", "a", encoding="utf-8")
+    sys.stdout = _Tee(sys.__stdout__, f)
+    sys.stderr = _Tee(sys.__stderr__, f)
+
+
+def _stage(title: str) -> None:
+    print(f"\n=== {datetime.now():%Y-%m-%d %H:%M} | {title}", flush=True)
+
+
+def tune(games: int) -> None:
+    _stage(f"tune the look-ahead on {BEST} ({games:,} games per variant)")
+    pipeline.tune_lookahead(BEST, games)
+    _stage("measure on the fresh evaluation games")
+    pipeline.improvements()
+
+
+#: Round 1's games again, but with soft targets (``distill.soft_target``): the value head learns the same,
+#: the network stays about as decisive as phase 2b, so the look-ahead searches as often as before. Measured
+#: next to round 1 (configs/improvements.yaml), it shows where round 1's gain with look-ahead came from.
+SOFT_ABLATION = ("runs/distill_r1_soft", 0.1)
+
+
+def distill(round_: int, games: int, hours: float) -> None:
+    init = BEST if round_ == 1 else f"runs/distill_r{round_ - 1}/checkpoints/latest.pt"
+    data, out = Path(f"data/distill/r{round_}"), Path(f"runs/distill_r{round_}")
+    # Later rounds also learn from the earlier rounds' games (more game results for the value head).
+    earlier = [d for i in range(1, round_) if (d := Path(f"data/distill/r{i}")).exists()]
+    la = pipeline.lookahead_from_arg("tuned")
+    _stage(f"round {round_}: play {games:,} games with look-ahead from {init} (at most {hours:g} h)")
+    generate(init, data, games, la, hours=hours)
+    if (out / "checkpoints" / "latest.pt").exists():
+        _stage(f"round {round_}: {out} already trained")
+    else:
+        _stage(f"round {round_}: train {out} on {', '.join(str(d) for d in [*earlier, data])}")
+        train(init, [*earlier, data], out)
+    soft, tau = SOFT_ABLATION
+    if round_ >= 2 and not (Path(soft) / "checkpoints" / "latest.pt").exists():
+        _stage(f"ablation: retrain round 1 with soft targets (tau {tau}) -> {soft}")
+        train(BEST, "data/distill/r1", soft, tau=tau)
+    _stage("measure on the fresh evaluation games")
+    pipeline.improvements()
+
+
+def final(checkpoint: str, games: int) -> None:
+    la = pipeline.lookahead_from_arg("tuned")
+    _stage(f"evaluate {checkpoint} with the tuned look-ahead on all ten tables")
+    pipeline.evaluate_checkpoint(checkpoint, games, la, FINAL_SEED)
+    _stage("play-style games")
+    pipeline.style(checkpoint, max(2000, games // 5), la)
+    _stage("replays and website data")
+    pipeline.replays(checkpoint, la)
+    pipeline.export()
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    t = sub.add_parser("tune")
+    t.add_argument("--games", type=int, default=16_384)
+    d = sub.add_parser("distill")
+    d.add_argument("--round", type=int, default=1)
+    d.add_argument("--games", type=int, default=200_000)
+    d.add_argument("--hours", type=float, default=5.0, help="time limit for playing the games")
+    f = sub.add_parser("final")
+    f.add_argument("--checkpoint", default=FINAL)
+    f.add_argument("--games", type=int, default=40_000)
+    args = ap.parse_args()
+    _log_to(f"overnight_{args.cmd}" + (f"_r{args.round}" if args.cmd == "distill" else ""))
+    t0 = time.time()
+    try:
+        if args.cmd == "tune":
+            tune(args.games)
+        elif args.cmd == "final":
+            final(args.checkpoint, args.games)
+        else:
+            distill(args.round, args.games, args.hours)
+    except BaseException:
+        import traceback
+        traceback.print_exc()
+        _stage("FAILED")
+        raise
+    _stage(f"done in {(time.time() - t0) / 3600:.1f} h")
+
+
+if __name__ == "__main__":
+    main()

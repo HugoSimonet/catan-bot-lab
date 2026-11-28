@@ -1,0 +1,45 @@
+# Phase 2b: the same recipe as phase 2 (configs/phase2.yaml), continued for
+# another 3,000 updates from phase 2's final weights.
+#
+# At the end of phase 2 the evaluation win rate and the pairwise scores against
+# every strategy bot were still rising slowly. The optimizer and the league
+# restart here, so the learning rate starts lower than phase 2's (1e-4) to
+# avoid the early dip phase 2 showed, and decays further.
+run_name: phase2b
+seed: 3
+init_from: runs/phase2/checkpoints/latest.pt
+num_envs: 512
+rollout_steps: 128
+total_updates: 3000
+lr: 5.0e-5
+lr_final: 1.0e-5
+gamma: 0.999
+gae_lambda: 0.95
+epochs: 4
+minibatch: 4096
+ent_coef: 0.0005
+ent_coef_final: 0.0005
+# No VP shaping: only winning counts.
+shaping_start: 0.0
+shaping_end_update: 1
+arch: graph
+hidden: 384
+blocks: 3
+ent: 64
+rounds: 2
+snapshot_every: 100
+snapshot_slots: 2
+win_rate_window: 2000
+eval_every: 100
+eval_games: 2048
+eval_opponents:
+  - [balanced, ows, road_builder]
+  - [dev_rush, port_master, balanced]
+checkpoint_every: 25
+checkpoint_keep_every: 250
+stages:
+  - name: focus
+    bots: [balanced, ows, road_builder, dev_rush, port_master]
+    snapshot_prob: 0.15
+    self_prob: 0.10
+    pfsp: true

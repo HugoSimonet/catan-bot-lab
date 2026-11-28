@@ -18,6 +18,8 @@ results/*.csv
 results/*.parquet
 checkpoints/
 runs/
+logs/
+data/
 
 # Web
 web/node_modules/

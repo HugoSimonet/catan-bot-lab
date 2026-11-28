@@ -30,7 +30,13 @@
 //! - [`Rollouts`]: a common horizon. `me` finishes the turn with its own policy
 //!   (decisions are handed back to Python), the opponents play, and every
 //!   candidate is scored at `me`'s first decision after the others have moved
-//!   (normally the start of its next turn).
+//!   (normally the start of its next turn). [`Horizon`] can extend this to more
+//!   turns, play opening placements through to the end of the placement phase,
+//!   and hand the opponents' decisions back to the policy as well.
+//!
+//! Stand-in bots: with several bot specs, seat `s` of imagined game `j` is
+//! played by spec `(j + s) % n`, so each candidate still sees the same
+//! opponents in the same imagined game.
 
 use rayon::prelude::*;
 
@@ -145,14 +151,19 @@ pub fn determinize(s: &GameState, me: u8, rng: &mut Rng) -> GameState {
     d
 }
 
+/// The stand-in bot spec for `seat` in imagined game `sim`.
+fn stand_in(opps: &[BotSpec], sim: usize, seat: usize) -> &BotSpec {
+    &opps[(sim + seat) % opps.len()]
+}
+
 /// Play one imagined continuation. Returns the outcome and whether any
 /// randomness or hidden information could have influenced it.
 fn continuation(
     root: &GameState,
     me: u8,
     action: Action,
-    seed: u64,
-    opp: &BotSpec,
+    (sim, seed): (usize, u64),
+    opps: &[BotSpec],
     cfg: &SearchConfig,
 ) -> (Outcome, bool) {
     let mut rng = Rng::new(seed);
@@ -186,7 +197,8 @@ fn continuation(
         } else {
             random = true;
             let seat = s.acting as usize;
-            let bot = bots[seat].get_or_insert_with(|| opp.build(bot_seed(seed, seat)));
+            let bot = bots[seat]
+                .get_or_insert_with(|| stand_in(opps, sim, seat).build(bot_seed(seed, seat)));
             bot.act(&s, &legal)
         };
         s.apply(a);
@@ -205,9 +217,10 @@ fn sim_seed(cfg: &SearchConfig, r: usize, j: usize) -> u64 {
 pub fn search(
     requests: &[SearchRequest],
     k_max: usize,
-    opp: &BotSpec,
+    opps: &[BotSpec],
     cfg: &SearchConfig,
 ) -> SearchBatch {
+    assert!(!opps.is_empty(), "at least one stand-in bot spec");
     let slots = requests.len() * k_max;
     let jobs0: Vec<(usize, usize)> = requests
         .iter()
@@ -220,8 +233,8 @@ pub fn search(
             req.state,
             req.state.acting,
             req.candidates[k],
-            sim_seed(cfg, r, j),
-            opp,
+            (j, sim_seed(cfg, r, j)),
+            opps,
             cfg,
         )
     };
@@ -356,6 +369,7 @@ mod tests {
                 }
             })
             .collect();
+        let opp = [opp];
         let b = search(&reqs, 3, &opp, &cfg);
         assert_eq!(b.obs.len(), b.leaf_slot.len() * OBS_SIZE);
         assert_eq!(b.mask.len(), b.leaf_slot.len() * NUM_ACTIONS);
@@ -385,9 +399,37 @@ mod tests {
 // Common-horizon rollouts
 // ----------------------------------------------------------------------
 
+/// How far the common-horizon rollouts play each imagined continuation.
+#[derive(Clone, Copy, Debug)]
+pub struct Horizon {
+    /// Score at `me`'s first decision after the others have moved this many
+    /// times (1: normally the start of its next turn).
+    pub turns: u32,
+    /// Cap on `me`'s own decisions per turn before it is scored anyway.
+    pub max_own: u32,
+    /// For a decision during the opening placement, keep going until the
+    /// placement phase is over (`me`'s later placements come from the policy).
+    pub past_setup: bool,
+    /// Hand the opponents' decisions back to the caller too (the policy plays
+    /// them) instead of playing them with the stand-in bots.
+    pub policy_opponents: bool,
+}
+
+impl Horizon {
+    /// The next turn, opponents played by stand-in bots.
+    pub fn next_turn(max_own: u32) -> Horizon {
+        Horizon {
+            turns: 1,
+            max_own,
+            past_setup: false,
+            policy_opponents: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Status {
-    /// `me` must decide before the horizon: waiting for the policy.
+    /// A decision before the horizon: waiting for the policy.
     Pending,
     /// Reached the horizon: to be scored by the value network.
     Leaf,
@@ -397,10 +439,16 @@ enum Status {
 struct Job {
     slot: usize,
     me: u8,
+    sim: usize,
     seed: u64,
     state: GameState,
     bots: [Option<Box<dyn Bot>>; NUM_PLAYERS],
+    /// Whether the root decision was an opening placement.
+    root_setup: bool,
     others_moved: bool,
+    /// Times `me` came back to a decision after the others moved.
+    rounds: u32,
+    /// `me`'s own decisions in the current turn.
     own_steps: u32,
     steps: u32,
     status: Status,
@@ -409,9 +457,9 @@ struct Job {
 impl Job {
     fn advance(
         &mut self,
-        opp: &BotSpec,
+        opps: &[BotSpec],
         cfg: &SearchConfig,
-        max_own: u32,
+        h: &Horizon,
         legal: &mut Vec<Action>,
     ) {
         loop {
@@ -432,21 +480,29 @@ impl Job {
                 return;
             }
             s.legal_actions(legal);
-            if s.acting == self.me && legal.len() > 1 {
-                self.status = if self.others_moved || self.own_steps >= max_own {
-                    Status::Leaf
-                } else {
-                    Status::Pending
-                };
+            let decision = legal.len() > 1;
+            if s.acting == self.me && decision {
+                if self.others_moved {
+                    self.others_moved = false;
+                    self.rounds += 1;
+                    self.own_steps = 0;
+                }
+                let in_setup = h.past_setup && self.root_setup && s.is_setup();
+                let done = (self.rounds >= h.turns && !in_setup) || self.own_steps >= h.max_own;
+                self.status = if done { Status::Leaf } else { Status::Pending };
+                return;
+            }
+            if decision && h.policy_opponents {
+                self.status = Status::Pending;
                 return;
             }
             let a = if legal.len() == 1 {
                 legal[0]
             } else {
                 let seat = s.acting as usize;
-                let seed = self.seed;
+                let (sim, seed) = (self.sim, self.seed);
                 self.bots[seat]
-                    .get_or_insert_with(|| opp.build(bot_seed(seed, seat)))
+                    .get_or_insert_with(|| stand_in(opps, sim, seat).build(bot_seed(seed, seat)))
                     .act(s, legal)
             };
             if s.acting != self.me {
@@ -460,24 +516,25 @@ impl Job {
 
 /// A batch of imagined continuations played to a common horizon. Usage:
 /// `new`, then `pending` / `step` until nothing is pending (the policy plays
-/// `me`'s remaining moves of the turn), then `leaves`.
+/// `me`'s remaining moves, and the opponents' with
+/// [`Horizon::policy_opponents`]), then `leaves`.
 pub struct Rollouts {
     jobs: Vec<Job>,
     slots: usize,
-    opp: BotSpec,
+    opps: Vec<BotSpec>,
     cfg: SearchConfig,
-    max_own: u32,
+    horizon: Horizon,
 }
 
 impl Rollouts {
-    /// `max_own` caps `me`'s own decisions per continuation before it is scored anyway.
     pub fn new(
         requests: &[SearchRequest],
         k_max: usize,
-        opp: BotSpec,
+        opps: Vec<BotSpec>,
         cfg: SearchConfig,
-        max_own: u32,
+        horizon: Horizon,
     ) -> Rollouts {
+        assert!(!opps.is_empty(), "at least one stand-in bot spec");
         let mut jobs = Vec::new();
         for (r, req) in requests.iter().enumerate() {
             let me = req.state.acting;
@@ -491,10 +548,13 @@ impl Rollouts {
                     jobs.push(Job {
                         slot: r * k_max + k,
                         me,
+                        sim: j,
                         seed,
                         state,
                         bots: Default::default(),
+                        root_setup: req.state.is_setup(),
                         others_moved: false,
+                        rounds: 0,
                         own_steps: 0,
                         steps: 1,
                         status: Status::Pending,
@@ -505,14 +565,14 @@ impl Rollouts {
         let mut out = Rollouts {
             jobs,
             slots: requests.len() * k_max,
-            opp,
+            opps,
             cfg,
-            max_own,
+            horizon,
         };
-        let (opp, cfg, max_own) = (&out.opp, &out.cfg, out.max_own);
+        let (opps, cfg, h) = (&out.opps, &out.cfg, &out.horizon);
         out.jobs.par_iter_mut().for_each_init(
             || Vec::with_capacity(64),
-            |legal, job| job.advance(opp, cfg, max_own, legal),
+            |legal, job| job.advance(opps, cfg, h, legal),
         );
         out
     }
@@ -521,7 +581,8 @@ impl Rollouts {
         self.jobs.len()
     }
 
-    /// Jobs waiting for `me`'s policy: (job ids, observations, masks).
+    /// Jobs waiting for the policy: (job ids, observations, masks). Each
+    /// observation is from the point of view of the player to act.
     pub fn pending(&self) -> (Vec<i64>, Vec<f32>, Vec<bool>) {
         let ids: Vec<i64> = (0..self.jobs.len())
             .filter(|&i| self.jobs[i].status == Status::Pending)
@@ -565,12 +626,12 @@ impl Rollouts {
             }
             let action = usize::try_from(a)
                 .ok()
-                .and_then(|x| Action::from_index(x, job.me))
+                .and_then(|x| Action::from_index(x, job.state.acting))
                 .filter(|&x| job.state.is_legal(x))
                 .ok_or_else(|| format!("job {i}: illegal action {a}"))?;
             chosen[i as usize] = Some(action);
         }
-        let (opp, cfg, max_own) = (&self.opp, &self.cfg, self.max_own);
+        let (opps, cfg, h) = (&self.opps, &self.cfg, &self.horizon);
         self.jobs
             .par_iter_mut()
             .zip(chosen.par_iter())
@@ -578,10 +639,14 @@ impl Rollouts {
                 || Vec::with_capacity(64),
                 |legal, (job, a)| {
                     if let Some(a) = *a {
+                        if job.state.acting == job.me {
+                            job.own_steps += 1;
+                        } else {
+                            job.others_moved = true;
+                        }
                         job.state.apply(a);
                         job.steps += 1;
-                        job.own_steps += 1;
-                        job.advance(opp, cfg, max_own, legal);
+                        job.advance(opps, cfg, h, legal);
                     }
                 },
             );
@@ -620,16 +685,20 @@ mod rollout_tests {
     use super::*;
     use crate::sim::build_bots;
 
-    #[test]
-    fn rollouts_reach_a_common_horizon() {
-        let spec = BotSpec::preset("balanced").unwrap();
-        let cfg = SearchConfig {
+    fn cfg() -> SearchConfig {
+        SearchConfig {
             sims: 4,
             win: 1.0,
             loss: -1.0 / 3.0,
             seed: 3,
             max_steps: 20_000,
-        };
+        }
+    }
+
+    /// Bot games stopped at a real decision of seat 0 (in the main phase, or
+    /// during the opening placement with `setup`).
+    fn roots(setup: bool) -> Vec<GameState> {
+        let spec = BotSpec::preset("balanced").unwrap();
         let mut states = Vec::new();
         for seed in 0..10u64 {
             let mut bots = build_bots(&[&spec; 4], seed);
@@ -640,18 +709,27 @@ mod rollout_tests {
                     break;
                 }
                 s.legal_actions(&mut buf);
-                if buf.len() > 1 && s.acting == 0 && s.phase == crate::state::Phase::Main {
+                let wanted = if setup {
+                    s.is_setup()
+                } else {
+                    s.phase == crate::state::Phase::Main
+                };
+                if buf.len() > 1 && s.acting == 0 && wanted {
                     break;
                 }
                 let a = bots[s.acting as usize].act(&s, &buf);
                 s.apply(a);
             }
-            if !s.is_over() {
+            if !s.is_over() && (!setup || s.is_setup()) {
                 states.push(s);
             }
         }
+        states
+    }
+
+    fn requests(states: &[GameState]) -> Vec<SearchRequest<'_>> {
         let mut buf = Vec::new();
-        let reqs: Vec<SearchRequest> = states
+        states
             .iter()
             .map(|s| {
                 s.legal_actions(&mut buf);
@@ -660,13 +738,15 @@ mod rollout_tests {
                     candidates: buf.iter().copied().take(3).collect(),
                 }
             })
-            .collect();
-        let mut ro = Rollouts::new(&reqs, 3, spec.clone(), cfg, 40);
-        // Play `me`'s own moves with a stand-in (first legal action) until the horizon.
-        for _ in 0..100 {
+            .collect()
+    }
+
+    /// Play every pending decision with a stand-in policy (first legal action).
+    fn play_out(ro: &mut Rollouts) {
+        for _ in 0..10_000 {
             let (ids, _, mask) = ro.pending();
             if ids.is_empty() {
-                break;
+                return;
             }
             let acts: Vec<i64> = mask
                 .chunks(NUM_ACTIONS)
@@ -674,24 +754,114 @@ mod rollout_tests {
                 .collect();
             ro.step(&ids, &acts).unwrap();
         }
-        assert!(ro.pending().0.is_empty());
+        panic!("rollouts did not finish");
+    }
+
+    fn check_counts(ro: &Rollouts, reqs: &[SearchRequest]) {
         let b = ro.leaves();
         for (r, req) in reqs.iter().enumerate() {
             for k in 0..req.candidates.len() {
-                assert_eq!(b.count[r * 3 + k], cfg.sims as i32);
+                assert_eq!(b.count[r * 3 + k], cfg().sims as i32);
             }
         }
+        assert_eq!(b.obs.len(), b.leaf_slot.len() * OBS_SIZE);
+    }
+
+    #[test]
+    fn rollouts_reach_a_common_horizon() {
+        let spec = BotSpec::preset("balanced").unwrap();
+        let states = roots(false);
+        let reqs = requests(&states);
+        let mut ro = Rollouts::new(&reqs, 3, vec![spec.clone()], cfg(), Horizon::next_turn(40));
+        play_out(&mut ro);
+        check_counts(&ro, &reqs);
         // Every leaf is a decision of `me` after the others moved.
         for job in ro.jobs.iter().filter(|j| j.status == Status::Leaf) {
             assert_eq!(job.state.acting, job.me);
-            assert!(job.others_moved || job.own_steps >= 40);
+            assert!(job.rounds >= 1 || job.own_steps >= 40);
         }
         // Illegal actions are rejected.
-        let mut ro = Rollouts::new(&reqs, 3, spec, cfg, 40);
+        let mut ro = Rollouts::new(&reqs, 3, vec![spec], cfg(), Horizon::next_turn(40));
         let (ids, _, mask) = ro.pending();
         if let Some(&id) = ids.first() {
             let illegal = mask[..NUM_ACTIONS].iter().position(|&x| !x).unwrap() as i64;
             assert!(ro.step(&[id], &[illegal]).is_err());
         }
+    }
+
+    #[test]
+    fn longer_horizons_and_policy_opponents() {
+        let opps = vec![
+            BotSpec::preset("balanced").unwrap(),
+            BotSpec::preset("ows").unwrap(),
+            BotSpec::preset("road_builder").unwrap(),
+        ];
+        let states = roots(false);
+        let reqs = requests(&states);
+        // Two turns, mixed stand-ins.
+        let h = Horizon {
+            turns: 2,
+            ..Horizon::next_turn(40)
+        };
+        let mut ro = Rollouts::new(&reqs, 3, opps.clone(), cfg(), h);
+        play_out(&mut ro);
+        check_counts(&ro, &reqs);
+        for job in ro.jobs.iter().filter(|j| j.status == Status::Leaf) {
+            assert_eq!(job.state.acting, job.me);
+            assert!(job.rounds >= 2 || job.own_steps >= 40);
+        }
+        // Opponents played by the policy: their decisions come back as pending too.
+        let h = Horizon {
+            policy_opponents: true,
+            ..Horizon::next_turn(40)
+        };
+        let mut ro = Rollouts::new(&reqs, 3, opps, cfg(), h);
+        let mut saw_opponent = false;
+        for _ in 0..10_000 {
+            let (ids, _, mask) = ro.pending();
+            if ids.is_empty() {
+                break;
+            }
+            saw_opponent |= ids.iter().any(|&i| {
+                let j = &ro.jobs[i as usize];
+                j.state.acting != j.me
+            });
+            let acts: Vec<i64> = mask
+                .chunks(NUM_ACTIONS)
+                .map(|m| m.iter().position(|&x| x).unwrap() as i64)
+                .collect();
+            ro.step(&ids, &acts).unwrap();
+        }
+        assert!(saw_opponent);
+        check_counts(&ro, &reqs);
+        for job in ro.jobs.iter().filter(|j| j.status == Status::Leaf) {
+            assert_eq!(job.state.acting, job.me);
+        }
+    }
+
+    #[test]
+    fn opening_placements_can_be_played_past_setup() {
+        let spec = BotSpec::preset("balanced").unwrap();
+        let states = roots(true);
+        assert!(!states.is_empty());
+        let reqs = requests(&states);
+        let h = Horizon {
+            past_setup: true,
+            ..Horizon::next_turn(40)
+        };
+        let mut ro = Rollouts::new(&reqs, 3, vec![spec.clone()], cfg(), h);
+        play_out(&mut ro);
+        check_counts(&ro, &reqs);
+        for job in ro.jobs.iter().filter(|j| j.status == Status::Leaf) {
+            assert!(!job.state.is_setup(), "leaf still in the placement phase");
+        }
+        // Without it, some placements are scored during the placement phase.
+        let mut ro = Rollouts::new(&reqs, 3, vec![spec], cfg(), Horizon::next_turn(40));
+        play_out(&mut ro);
+        assert!(
+            ro.jobs
+                .iter()
+                .any(|j| j.status == Status::Leaf && j.state.is_setup())
+        );
     }
 }

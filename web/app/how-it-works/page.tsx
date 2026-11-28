@@ -122,13 +122,14 @@ export default function HowItWorks() {
         the more often an opponent outscores the agent, the more often it is picked. The agent never sees a
         hand-written strategy rule; whatever style it ends up with is its own.
       </p>
-      <h3>A second phase, and look-ahead at decision time</h3>
+      <h3>More focused training, and look-ahead at decision time</h3>
       <p>
-        A second training phase then continued from the league&apos;s final weights, with most opponent seats given to
-        the strategy bots it was losing to. On top of the trained network, a look-ahead plays each plausible move
+        Two more training phases then continued from the league&apos;s final weights, with most opponent seats given
+        to the strategy bots it was losing to. On top of the trained network, a look-ahead plays each plausible move
         forward in imagined continuations before choosing. Hidden cards are re-dealt and the dice re-seeded, so
         nothing is peeked at. The agent finishes its turn with its own policy, stand-in bots play the opponents, and
-        its value network scores the position at its next turn. The search runs in Rust (
+        its value network scores the position two turns later. Finally, the network was fine-tuned on 200,000 games
+        played with the look-ahead, which taught it to put the moves the look-ahead favours on its shortlist. The search runs in Rust (
         <code>crates/catan-core/src/search.rs</code>); only the agent&apos;s own decisions and the final scoring go
         through the GPU. The story of what worked and what didn&apos;t is on{" "}
         <Link href="/improving/">Making it stronger</Link>.

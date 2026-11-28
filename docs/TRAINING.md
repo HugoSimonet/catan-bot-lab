@@ -102,15 +102,64 @@ the phase-1 weights. Each update takes about 10 s (512 games x 128 decisions),
 so the run takes 8 to 9 hours (the reference run: 8.0 hours, 197 million decisions). Evaluations (2,048 games each) come every 100 updates. Only every 250th
 numbered checkpoint is kept, plus `latest.pt`.
 
-When phase 2 has finished, measure each improvement on 40,000 games with fresh seeds (the first agent and
-the phase-2 agent, each with and without look-ahead), then run the full evaluation with look-ahead and
-rebuild the website data:
+Phase 2b (`configs/phase2b.yaml`) is the same recipe continued for another 3,000 updates from phase 2's
+weights, with a lower learning rate; run it the same way with `configs/phase2b.yaml`.
+
+When a phase has finished, measure each improvement on 40,000 games with fresh seeds. The steps (which
+network, with or without look-ahead) are listed in `configs/improvements.yaml`; steps already measured with
+the same settings are reused, and steps whose checkpoint doesn't exist yet are skipped:
 
 ```powershell
-.\.venv\Scripts\python.exe -m catanbot.pipeline improvements --before runs/main/checkpoints/latest.pt --checkpoint runs/phase2/checkpoints/latest.pt --games 40000
-.\.venv\Scripts\python.exe -m catanbot.pipeline agent --checkpoint runs/phase2/checkpoints/latest.pt --games 40000 --lookahead --seed 50000000
+.\.venv\Scripts\python.exe -m catanbot.pipeline improvements
 ```
 
-Look-ahead makes evaluation games much slower (about 0.1 s per game on a GTX 1660 Ti), so these two
-commands take a few hours. The look-ahead settings themselves were chosen with
+Then run the full evaluation of a network with look-ahead and rebuild the website data (`--lookahead tuned`
+uses the settings from `pipeline tune`; the published agent's run is `overnight final`, section 8):
+
+```powershell
+.\.venv\Scripts\python.exe -m catanbot.pipeline agent --checkpoint runs/phase2b/checkpoints/latest.pt --games 40000 --lookahead tuned --seed 50000000
+```
+
+Look-ahead makes evaluation games much slower (about 0.1 s per game on a GTX 1660 Ti), so these
+commands take a few hours. The first look-ahead settings were chosen with
 `pipeline lookahead --checkpoint runs/main/checkpoints/latest.pt --games 8192`, on different seeds.
+
+## 8. Overnight rounds: re-tuning the look-ahead, then learning from it
+
+Each round is one command that runs unattended, logs to `logs/`, and skips the steps it already
+finished, so after an interruption you just run it again. Close VS Code and other heavy programs first.
+
+```powershell
+# Re-tune the look-ahead on the phase-2b network (about 5 hours): tries more imagined futures, a wider
+# shortlist, opening placements played to the end of setup, mixed or self-played stand-in opponents,
+# and two turns ahead; combines the changes that help; then measures the result on the fresh games.
+.\.venv\Scripts\python.exe -m catanbot.overnight tune
+
+# Learn from the look-ahead (about 6 hours): play up to 200,000 games with the tuned look-ahead, train the
+# network to make the look-ahead's choices itself, then measure it with and without look-ahead.
+.\.venv\Scripts\python.exe -m catanbot.overnight distill --round 1
+
+# The same again, starting from round 1's network and learning from both rounds' games (about 8 hours
+# with a 4-hour limit on playing: round 1's network makes the look-ahead search twice as many decisions).
+.\.venv\Scripts\python.exe -m catanbot.overnight distill --round 2 --hours 4
+```
+
+The games for each round are stored in `data/distill/r<round>/` (about 14 GB for 200,000 games,
+gitignored). Keep them until the last round is trained: later rounds learn from every earlier round's games.
+
+Round 1 mostly improved the value head (its error on held-out positions fell from 0.345 to 0.330), not the
+network's own choices. Its network also became less sure of itself where the look-ahead often disagreed, so
+the look-ahead searched 64% of decisions instead of 30%. To tell the two effects apart, round 2 also retrains
+round 1 with soft targets (`distill train --tau 0.1`: each candidate's probability moves by how much better
+it scored, so small, noisy differences barely count). That network keeps phase 2b's choices and learns the
+same value head; it is measured as an ablation step in `configs/improvements.yaml`.
+
+The ablation answered it: with soft targets the look-ahead won 39.9% (phase 2b: 40.1%), so the better value
+head alone gained nothing, and round 1's gain came from the network suggesting the moves the look-ahead tends
+to prefer. Round 2 pushed this too far: its look-ahead searched 86% of decisions and won 41.7%, less than
+round 1's 43.1%, so round 1's network is the published agent. Its full evaluation (all ten tables, play
+style, replays and the website data, about 3 hours):
+
+```powershell
+.\.venv\Scripts\python.exe -m catanbot.overnight final
+```

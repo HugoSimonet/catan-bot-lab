@@ -23,7 +23,8 @@
     "road_builder": 0.20730320411392406
    },
    "seconds": 61.00510215759277,
-   "lookahead": {}
+   "lookahead": {},
+   "ablation": false
   },
   {
    "key": "phase1_lookahead",
@@ -74,7 +75,8 @@
     "changed": 378802,
     "searched_frac": 0.3492627043195327,
     "changed_frac": 0.15163919988727198
-   }
+   },
+   "ablation": false
   },
   {
    "key": "phase2",
@@ -100,7 +102,8 @@
     0.25860363924050633
    ],
    "seconds": 65.43157005310059,
-   "lookahead": {}
+   "lookahead": {},
+   "ablation": false
   },
   {
    "key": "phase2_lookahead",
@@ -157,6 +160,437 @@
     "changed": 368380,
     "searched_frac": 0.3443338455452775,
     "changed_frac": 0.14011532375851996
+   },
+   "ablation": false
+  },
+  {
+   "key": "phase2b",
+   "label": "Phase 2b: more phase-2 training",
+   "checkpoint": "runs/phase2b/checkpoints/latest.pt",
+   "requested_games": 40000,
+   "seed": 50000000,
+   "config": null,
+   "games": 40448,
+   "win_rate": 0.319199960443038,
+   "ci_low": 0.3146742509449509,
+   "ci_high": 0.32376001010485994,
+   "avg_vp": 7.697067840189874,
+   "opponent_win_rate": {
+    "road_builder": 0.1843354430379747,
+    "balanced": 0.26730617088607594,
+    "ows": 0.2291584256329114
+   },
+   "seat_win_rate": [
+    0.328125,
+    0.34998022151898733,
+    0.3161590189873418,
+    0.2825356012658228
+   ],
+   "seconds": 63.39447569847107,
+   "lookahead": {},
+   "ablation": false
+  },
+  {
+   "key": "phase2b_lookahead",
+   "label": "Phase 2b + look-ahead",
+   "checkpoint": "runs/phase2b/checkpoints/latest.pt",
+   "requested_games": 40000,
+   "seed": 50000000,
+   "config": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40
+   },
+   "games": 40448,
+   "win_rate": 0.3793759889240506,
+   "ci_low": 0.37465879170828453,
+   "ci_high": 0.3841160968001287,
+   "avg_vp": 7.925583465189874,
+   "opponent_win_rate": {
+    "balanced": 0.24226166930379747,
+    "ows": 0.21069026898734178,
+    "road_builder": 0.16767207278481014
+   },
+   "seat_win_rate": [
+    0.3928995253164557,
+    0.40822784810126583,
+    0.3692642405063291,
+    0.3471123417721519
+   ],
+   "seconds": 1846.833914756775,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "decisions": 2642432,
+    "searched": 810527,
+    "changed": 330438,
+    "searched_frac": 0.3067352348139895,
+    "changed_frac": 0.1250507108602984
+   },
+   "ablation": false
+  },
+  {
+   "key": "phase2b_tuned",
+   "label": "Phase 2b + re-tuned look-ahead",
+   "checkpoint": "runs/phase2b/checkpoints/latest.pt",
+   "requested_games": 40000,
+   "seed": 50000000,
+   "config": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false
+   },
+   "games": 40448,
+   "win_rate": 0.40058840981012656,
+   "ci_low": 0.3958225630965739,
+   "ci_high": 0.40537313821359827,
+   "avg_vp": 8.026082871835444,
+   "opponent_win_rate": {
+    "balanced": 0.2300237341772152,
+    "ows": 0.21054193037974683,
+    "road_builder": 0.1588459256329114
+   },
+   "seat_win_rate": [
+    0.4130735759493671,
+    0.4317642405063291,
+    0.39220727848101267,
+    0.36530854430379744
+   ],
+   "seconds": 3465.1626698970795,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 2522112,
+    "searched": 766356,
+    "changed": 326696,
+    "searched_frac": 0.3038548644945189,
+    "changed_frac": 0.12953270909460007
+   },
+   "ablation": false
+  },
+  {
+   "key": "distill_r1",
+   "label": "Learned from its look-ahead",
+   "checkpoint": "runs/distill_r1/checkpoints/latest.pt",
+   "requested_games": 40000,
+   "seed": 50000000,
+   "config": null,
+   "games": 40448,
+   "win_rate": 0.3246884889240506,
+   "ci_low": 0.3201418765042949,
+   "ci_high": 0.3292683990466703,
+   "avg_vp": 7.72354628164557,
+   "opponent_win_rate": {
+    "road_builder": 0.18124505537974683,
+    "balanced": 0.26339992088607594,
+    "ows": 0.23066653481012658
+   },
+   "seat_win_rate": [
+    0.3317840189873418,
+    0.35314477848101267,
+    0.32229034810126583,
+    0.2915348101265823
+   ],
+   "seconds": 61.16923117637634,
+   "lookahead": {},
+   "ablation": false
+  },
+  {
+   "key": "distill_r1_tuned",
+   "label": "Learned + look-ahead",
+   "checkpoint": "runs/distill_r1/checkpoints/latest.pt",
+   "requested_games": 40000,
+   "seed": 50000000,
+   "config": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false
+   },
+   "games": 40448,
+   "win_rate": 0.430528085443038,
+   "ci_low": 0.42570938402431574,
+   "ci_high": 0.435359981974586,
+   "avg_vp": 8.109770569620252,
+   "opponent_win_rate": {
+    "ows": 0.20505340189873417,
+    "road_builder": 0.14814082278481014,
+    "balanced": 0.21627768987341772
+   },
+   "seat_win_rate": [
+    0.448378164556962,
+    0.4516416139240506,
+    0.42830300632911394,
+    0.39378955696202533
+   ],
+   "seconds": 7750.668982028961,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 2474496,
+    "searched": 1575978,
+    "changed": 681599,
+    "searched_frac": 0.6368884815332092,
+    "changed_frac": 0.2754496269139251
+   },
+   "ablation": false
+  },
+  {
+   "key": "distill_r2",
+   "label": "Learned again (round 2)",
+   "ablation": false,
+   "checkpoint": "runs/distill_r2/checkpoints/latest.pt",
+   "requested_games": 40000,
+   "seed": 50000000,
+   "config": null,
+   "games": 40448,
+   "win_rate": 0.32555379746835444,
+   "ci_low": 0.3210039550098442,
+   "ci_high": 0.3301367732777895,
+   "avg_vp": 7.723125988924051,
+   "opponent_win_rate": {
+    "balanced": 0.25996340981012656,
+    "ows": 0.23066653481012658,
+    "road_builder": 0.18381625791139242
+   },
+   "seat_win_rate": [
+    0.3384098101265823,
+    0.3470134493670886,
+    0.3245648734177215,
+    0.29222705696202533
+   ],
+   "seconds": 62.49415969848633,
+   "lookahead": {}
+  },
+  {
+   "key": "distill_r2_tuned",
+   "label": "Round 2 + look-ahead",
+   "ablation": false,
+   "checkpoint": "runs/distill_r2/checkpoints/latest.pt",
+   "requested_games": 40000,
+   "seed": 50000000,
+   "config": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false
+   },
+   "games": 40448,
+   "win_rate": 0.4166089794303797,
+   "ci_low": 0.41181258140050786,
+   "ci_high": 0.4214212162914121,
+   "avg_vp": 8.027887658227849,
+   "opponent_win_rate": {
+    "balanced": 0.22559829905063292,
+    "ows": 0.21387954905063292,
+    "road_builder": 0.14391317246835442
+   },
+   "seat_win_rate": [
+    0.4230617088607595,
+    0.43364319620253167,
+    0.4153481012658228,
+    0.39438291139240506
+   ],
+   "seconds": 11826.88641500473,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 2454016,
+    "searched": 2099045,
+    "changed": 909294,
+    "searched_frac": 0.855350983856666,
+    "changed_frac": 0.37053303645942
+   }
+  },
+  {
+   "key": "distill_r1_soft",
+   "label": "Side test: moves kept",
+   "ablation": true,
+   "checkpoint": "runs/distill_r1_soft/checkpoints/latest.pt",
+   "requested_games": 40000,
+   "seed": 50000000,
+   "config": null,
+   "games": 40448,
+   "win_rate": 0.32016416139240506,
+   "ci_low": 0.3156347275873142,
+   "ci_high": 0.3247277522262129,
+   "avg_vp": 7.698575949367089,
+   "opponent_win_rate": {
+    "road_builder": 0.18339596518987342,
+    "balanced": 0.26589695411392406,
+    "ows": 0.23054291930379747
+   },
+   "seat_win_rate": [
+    0.3284216772151899,
+    0.35225474683544306,
+    0.31517009493670883,
+    0.2848101265822785
+   ],
+   "seconds": 60.815253019332886,
+   "lookahead": {}
+  },
+  {
+   "key": "distill_r1_soft_tuned",
+   "label": "Side test: moves kept + look-ahead",
+   "ablation": true,
+   "checkpoint": "runs/distill_r1_soft/checkpoints/latest.pt",
+   "requested_games": 40000,
+   "seed": 50000000,
+   "config": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false
+   },
+   "games": 40448,
+   "win_rate": 0.39848694620253167,
+   "ci_low": 0.39372549905816473,
+   "ci_high": 0.40326767417724113,
+   "avg_vp": 8.044773536392405,
+   "opponent_win_rate": {
+    "balanced": 0.23160601265822786,
+    "ows": 0.20742681962025317,
+    "road_builder": 0.16248022151898733
+   },
+   "seat_win_rate": [
+    0.41475474683544306,
+    0.42375395569620256,
+    0.3919106012658228,
+    0.3635284810126582
+   ],
+   "seconds": 3584.274292945862,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 2561536,
+    "searched": 804914,
+    "changed": 345649,
+    "searched_frac": 0.31423099265440735,
+    "changed_frac": 0.13493817771836897
    }
   }
  ],

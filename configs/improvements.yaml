@@ -1,0 +1,65 @@
+# Improvement steps measured by `python -m catanbot.pipeline improvements`.
+#
+# Every step plays the same games (same boards, dice and seats) against the
+# three strongest tuned strategies. The seed is one the look-ahead settings were
+# never tuned on. A step is skipped while its checkpoint doesn't exist, and a
+# step already in results/improvements.json with the same checkpoint, games,
+# seed and look-ahead settings is reused rather than played again.
+#
+# `lookahead: {}` plays with the default LookaheadConfig; keys override it.
+# `ablation: true` marks a side experiment that explains a step rather than improving on it.
+games: 40000
+seed: 50000000
+steps:
+  - key: phase1
+    label: First agent (8,000 updates)
+    checkpoint: runs/main/checkpoints/latest.pt
+  - key: phase1_lookahead
+    label: First agent + look-ahead
+    checkpoint: runs/main/checkpoints/latest.pt
+    lookahead: {}
+  - key: phase2
+    label: After phase-2 training
+    checkpoint: runs/phase2/checkpoints/latest.pt
+  - key: phase2_lookahead
+    label: Phase 2 + look-ahead
+    checkpoint: runs/phase2/checkpoints/latest.pt
+    lookahead: {}
+  - key: phase2b
+    label: "Phase 2b: more phase-2 training"
+    checkpoint: runs/phase2b/checkpoints/latest.pt
+  - key: phase2b_lookahead
+    label: Phase 2b + look-ahead
+    checkpoint: runs/phase2b/checkpoints/latest.pt
+    lookahead: {}
+  # `lookahead: tuned` = the settings chosen by `pipeline tune` (results/lookahead_tuning.json).
+  - key: phase2b_tuned
+    label: Phase 2b + re-tuned look-ahead
+    checkpoint: runs/phase2b/checkpoints/latest.pt
+    lookahead: tuned
+  - key: distill_r1
+    label: Learned from its look-ahead
+    checkpoint: runs/distill_r1/checkpoints/latest.pt
+  - key: distill_r1_tuned
+    label: Learned + look-ahead
+    checkpoint: runs/distill_r1/checkpoints/latest.pt
+    lookahead: tuned
+  - key: distill_r2
+    label: Learned again (round 2)
+    checkpoint: runs/distill_r2/checkpoints/latest.pt
+  - key: distill_r2_tuned
+    label: Round 2 + look-ahead
+    checkpoint: runs/distill_r2/checkpoints/latest.pt
+    lookahead: tuned
+  # Ablation: round 1's games with soft targets (distill --tau 0.1). The value head learns the same, but the
+  # network stays as decisive as phase 2b, so the look-ahead searches as many decisions as before (round 1's
+  # network made it search twice as many). Same gain with look-ahead => the better value head is the cause.
+  - key: distill_r1_soft
+    label: "Side test: moves kept"
+    checkpoint: runs/distill_r1_soft/checkpoints/latest.pt
+    ablation: true
+  - key: distill_r1_soft_tuned
+    label: "Side test: moves kept + look-ahead"
+    checkpoint: runs/distill_r1_soft/checkpoints/latest.pt
+    lookahead: tuned
+    ablation: true

@@ -175,6 +175,16 @@ export interface Summary {
   evaluation?: EvalRow[];
   improvements?: Improvements;
   lookahead_variants?: { checkpoint: string; table: string[]; variants: LookaheadVariant[] };
+  /** Re-tuning the look-ahead on the phase-2b network (tuning seeds, not the evaluation seeds). */
+  lookahead_tuning?: {
+    checkpoint: string;
+    table: string[];
+    seed: number;
+    chosen: { key: string; label: string; overrides: Record<string, unknown>; win_rate: number };
+    variants: TuningVariant[];
+  };
+  /** Learning from the look-ahead (expert iteration), one entry per trained network. */
+  distill?: DistillRun[];
   style?: { metrics: { key: string; label: string; format?: "pct" | "num" }[]; rows: StyleRow[] };
 }
 
@@ -206,6 +216,8 @@ export interface LookaheadStats {
   opponent: string;
   horizon: string;
   min_prior: number;
+  /** Rounds of opponents' turns played before scoring (1 = the agent's next turn). */
+  turns: number;
   decisions: number;
   searched: number;
   changed: number;
@@ -216,6 +228,9 @@ export interface LookaheadStats {
 export interface ImprovementStep {
   key: string;
   label: string;
+  /** A side experiment that explains a step rather than improving on it. */
+  ablation?: boolean;
+  checkpoint?: string;
   games: number;
   win_rate: number;
   ci_low: number;
@@ -241,4 +256,50 @@ export interface LookaheadVariant {
   ci_high: number;
   seconds: number;
   lookahead: Partial<LookaheadStats>;
+}
+
+export interface TuningVariant {
+  key: string;
+  label: string;
+  overrides: Record<string, unknown>;
+  games: number;
+  win_rate: number;
+  ci_low: number;
+  ci_high: number;
+  seconds: number;
+  searched_frac: number | null;
+  changed_frac: number | null;
+}
+
+export interface DistillEpoch {
+  epoch: number;
+  /** Held-out searched decisions where the network's top move is the look-ahead's choice. */
+  agree_with_lookahead: number;
+  keeps_old_choice: number;
+  /** Squared error of the value head against the game result, on held-out decisions. */
+  value_mse: number;
+  rows: number;
+  minutes?: number;
+}
+
+export interface DistillRun {
+  /** distill_r1, distill_r2, distill_r1_soft (the ablation). */
+  key: string;
+  init: string;
+  train_rows: number;
+  /** Soft-target temperature; null = the look-ahead's choice as the target. */
+  tau: number | null;
+  epochs: number;
+  history: DistillEpoch[];
+  /** The game sets it learned from (later rounds also use the earlier rounds' games). */
+  generation: {
+    checkpoint: string;
+    games: number;
+    rows: number;
+    searched_rows: number;
+    hours: number;
+    turns: number;
+    searched_frac: number;
+    changed_frac: number;
+  }[];
 }

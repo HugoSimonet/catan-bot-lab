@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { Legend, LineChart, WinRateBars } from "@/components/charts";
 import { SUMMARY } from "@/lib/data";
 import { RESOURCE_FILL, RESOURCE_LABELS, botColor, botLabel, compact, fmtInt, pct } from "@/lib/theme";
+import type { EvalRow } from "@/lib/types";
 
 export const metadata: Metadata = {
   title: "Results",
@@ -251,8 +252,9 @@ export default function Results() {
         <section>
           <SectionTitle
             title="5 · Final evaluation"
-            sub={`${s.evaluation[0].lookahead ? "The final agent (both training phases, playing with look-ahead)" : "The trained agent"} in one seat, three strategy bots in the others, all seats rotated`}
+            sub={`${s.evaluation[0].lookahead ? "The final agent (playing with look-ahead)" : "The trained agent"} in one seat, three strategy bots in the others, all seats rotated`}
           />
+          <EvalVerdict rows={s.evaluation} />
           <div className="card p-4 sm:p-6">
             <WinRateBars
               reference={0.25}
@@ -340,6 +342,24 @@ export default function Results() {
   );
 }
 
+/** How the agent compares with the best strategy bot playing from its seat, across all tables. */
+function EvalVerdict({ rows }: { rows: EvalRow[] }) {
+  const withBase = rows.filter((e) => e.baseline);
+  if (!withBase.length) return null;
+  const clear = withBase.filter((e) => e.ci_low > e.baseline!.ci_high).length;
+  const ahead = withBase.filter((e) => e.win_rate > e.baseline!.win_rate).length;
+  const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const bots = [...new Set(withBase.map((e) => botLabel(e.baseline!.bot)))].join(" / ");
+  return (
+    <p className="-mt-2 mb-4 max-w-3xl text-muted">
+      At every table the comparison is the best strategy bot ({bots}) playing from the agent&apos;s seat. The agent
+      wins more often at <strong className="text-fg">{ahead} of {withBase.length}</strong> tables
+      {clear === ahead ? ", each with non-overlapping confidence intervals" : ` (${clear} with non-overlapping confidence intervals)`}:{" "}
+      {pct(mean(withBase.map((e) => e.win_rate)))} on average against {pct(mean(withBase.map((e) => e.baseline!.win_rate)))}.
+    </p>
+  );
+}
+
 function SectionTitle({ title, sub }: { title: string; sub?: string }) {
   return (
     <div className="mb-4">
@@ -365,7 +385,7 @@ function StageStrip({ curve }: { curve: { decisions: number; stage: string }[] }
     league: "#d1495b",
     focus: "#9e2235",
   };
-  const label = (stage: string) => (stage === "focus" ? "phase 2: focus on the strongest bots" : `${stage} curriculum stage`);
+  const label = (stage: string) => (stage === "focus" ? "phases 2 and 2b: focus on the strongest bots" : `${stage} curriculum stage`);
   return (
     <div className="mt-4">
       <div className="flex h-3 overflow-hidden rounded">

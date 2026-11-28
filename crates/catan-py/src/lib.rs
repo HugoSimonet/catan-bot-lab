@@ -13,7 +13,7 @@ use catan_core::bots::{BotSpec, PRESET_NAMES};
 use catan_core::env::{OwnedBuffers, SeatSpec, VecEnv};
 use catan_core::obs::OBS_SIZE;
 use catan_core::replay::build_replay;
-use catan_core::search::{Rollouts, SearchBatch, SearchConfig, SearchRequest, search};
+use catan_core::search::{Horizon, Rollouts, SearchBatch, SearchConfig, SearchRequest, search};
 use catan_core::sim::{self, GameResult, Table, TournamentGame};
 use catan_core::state::{GameState, NUM_PLAYERS};
 
@@ -331,6 +331,13 @@ type SearchTuple<'py> = (
     Bound<'py, PyAny>,
 );
 
+/// Stand-in bots for imagined futures: one spec, or several separated by commas.
+fn parse_stand_ins(spec: &str) -> PyResult<Vec<BotSpec>> {
+    spec.split(',')
+        .map(|s| BotSpec::parse(s.trim()).map_err(err))
+        .collect()
+}
+
 fn batch_to_numpy<'py>(py: Python<'py>, b: SearchBatch) -> PyResult<SearchTuple<'py>> {
     let m = b.leaf_slot.len();
     Ok((
@@ -528,7 +535,7 @@ impl PyVecEnv {
         win: f32,
         loss: f32,
     ) -> PyResult<SearchTuple<'py>> {
-        let opp = BotSpec::parse(&opponent).map_err(err)?;
+        let opps = parse_stand_ins(&opponent)?;
         let cfg = SearchConfig {
             sims: sims.max(1),
             win,
@@ -548,16 +555,19 @@ impl PyVecEnv {
                     candidates: c.clone(),
                 })
                 .collect();
-            search(&requests, k, &opp, &cfg)
+            search(&requests, k, &opps, &cfg)
         });
         batch_to_numpy(py, b)
     }
 
     /// Start common-horizon rollouts for the pending decisions of games `envs`
-    /// (same arguments as `search`, plus `max_own`: cap on the agent's own moves
-    /// per continuation before it is scored anyway).
+    /// (same arguments as `search`). `max_own` caps the agent's own moves per
+    /// turn; `turns` is how many times the opponents move before scoring;
+    /// `past_setup` plays opening placements through the placement phase;
+    /// `policy_opponents` hands the opponents' decisions back to the caller too.
     #[pyo3(signature = (envs, candidates, k, sims, opponent = "balanced".to_string(), seed = 0,
-                        win = 1.0, loss = -1.0 / 3.0, max_own = 40))]
+                        win = 1.0, loss = -1.0 / 3.0, max_own = 40, turns = 1, past_setup = false,
+                        policy_opponents = false))]
     #[allow(clippy::too_many_arguments)]
     fn rollouts(
         &self,
@@ -571,8 +581,17 @@ impl PyVecEnv {
         win: f32,
         loss: f32,
         max_own: u32,
+        turns: u32,
+        past_setup: bool,
+        policy_opponents: bool,
     ) -> PyResult<PyRollouts> {
-        let opp = BotSpec::parse(&opponent).map_err(err)?;
+        let opps = parse_stand_ins(&opponent)?;
+        let horizon = Horizon {
+            turns: turns.max(1),
+            max_own,
+            past_setup,
+            policy_opponents,
+        };
         let cfg = SearchConfig {
             sims: sims.max(1),
             win,
@@ -592,7 +611,7 @@ impl PyVecEnv {
                     candidates: c.clone(),
                 })
                 .collect();
-            Rollouts::new(&requests, k, opp, cfg, max_own)
+            Rollouts::new(&requests, k, opps, cfg, horizon)
         });
         Ok(PyRollouts { inner })
     }

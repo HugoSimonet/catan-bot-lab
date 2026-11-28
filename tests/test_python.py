@@ -171,8 +171,15 @@ def test_league_lineups_and_stats():
     assert league.beat_rate[("bot", "ows")] > 0.5
 
 
-@pytest.mark.parametrize("horizon", ["decision", "turn"])
-def test_lookahead_plays_legal_moves(horizon):
+@pytest.mark.parametrize("options", [
+    {"horizon": "decision"},
+    {"horizon": "turn"},
+    {"turns": 2},
+    {"opponent": "policy"},
+    {"opponent": "balanced,ows"},
+    {"setup_k": 4, "setup_sims": 1, "past_setup": True},
+])
+def test_lookahead_plays_legal_moves(options):
     from catanbot.lookahead import Lookahead, LookaheadConfig
     from catanbot.model import GraphPolicyNet
 
@@ -181,7 +188,7 @@ def test_lookahead_plays_legal_moves(horizon):
     n = 8
     env = CatanVecEnv(["balanced"], [[policy_code(0), 0, 0, 0]] * n, seed=11)
     # threshold > 1: search every decision with at least two plausible moves.
-    la = Lookahead(net, LookaheadConfig(k=3, sims=2, threshold=1.01, horizon=horizon), "cpu", seed=1)
+    la = Lookahead(net, LookaheadConfig(k=3, sims=2, threshold=1.01, **options), "cpu", seed=1)
     step = env.reset()
     for _ in range(40):
         obs, mask = torch.from_numpy(step.obs), torch.from_numpy(step.mask)
@@ -189,5 +196,52 @@ def test_lookahead_plays_legal_moves(horizon):
             logits, _ = net(obs, mask)
         actions = la.choose(env._env, np.arange(n), logits, step.obs)
         assert step.mask[np.arange(n), actions].all()
+        # The search record matches the rows that were searched.
+        assert (la.last_cands[la.last_searched, 0] >= 0).all()
+        assert (la.last_cands[~la.last_searched] == -1).all()
         step = env.step(actions)
     assert la.searched > 0
+
+
+def test_distill_generates_and_trains(tmp_path):
+    from catanbot.distill import generate, train
+    from catanbot.lookahead import LookaheadConfig
+    from catanbot.model import GraphPolicyNet, load_policy
+
+    torch.manual_seed(0)
+    net = GraphPolicyNet(hidden=32, blocks=1, ent=8, rounds=1)
+    init = tmp_path / "init.pt"
+    torch.save({"model": net.state_dict(), "model_config": net.config()}, init)
+    data = tmp_path / "data"
+    meta = generate(str(init), data, games=3, la_cfg=LookaheadConfig(k=2, sims=1), num_envs=3, device="cpu",
+                    shard_rows=200)
+    assert meta["games"] >= 3 and meta["rows"] > 0 and meta["searched_rows"] > 0
+    with np.load(next(data.glob("shard_*.npz"))) as d:
+        assert np.isclose(d["value"][:, None], [1.0, 0.0, -1 / 3]).any(1).all()
+        assert d["obs"].dtype == np.float16
+    # A rerun with enough games does nothing; a different config is refused.
+    assert generate(str(init), data, games=3, la_cfg=LookaheadConfig(k=2, sims=1), num_envs=3,
+                    device="cpu")["games"] == meta["games"]
+    with pytest.raises(SystemExit):
+        generate(str(init), data, games=5, la_cfg=LookaheadConfig(k=3, sims=1), num_envs=3, device="cpu")
+    out = tmp_path / "run"
+    res = train(str(init), data, out, epochs=1, batch=64, val_every=3, device="cpu")
+    assert len(res["history"]) == 2
+    trained = load_policy(str(out / "checkpoints" / "latest.pt"))
+    assert sum(p.numel() for p in trained.parameters()) == sum(p.numel() for p in net.parameters())
+    # Soft targets, and several rounds' data at once.
+    res = train(str(init), [data, data], tmp_path / "soft", epochs=1, batch=64, val_every=3, tau=0.1, device="cpu")
+    assert res["tau"] == 0.1 and res["train_rows"] == 2 * meta["rows"] - res["history"][0]["rows"]
+
+
+def test_soft_target_tilts_towards_better_candidates():
+    from catanbot.distill import soft_target
+
+    old = torch.log_softmax(torch.tensor([[2.0, 1.0, 0.0, -1e9], [2.0, 1.0, 0.0, -1e9]]), -1)
+    cands = torch.tensor([[0, 1, -1], [-1, -1, -1]])
+    q = torch.tensor([[0.0, 0.1, float("nan")], [float("nan")] * 3])
+    t = soft_target(old, cands, q, 0.05)
+    assert t[0, 1] > t[0, 0] and torch.isclose(t[0].sum(), torch.tensor(1.0))
+    assert torch.allclose(t[1], old[1].exp())  # no candidates: the old policy
+    assert t[0, 3] < 1e-6  # illegal moves stay impossible
+

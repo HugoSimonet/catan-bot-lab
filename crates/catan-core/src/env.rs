@@ -419,7 +419,7 @@ impl VecEnv {
         envs: &[usize],
         candidates: &[i64],
         k_max: usize,
-        opp: &BotSpec,
+        opps: &[BotSpec],
         cfg: &SearchConfig,
     ) -> Result<SearchBatch, String> {
         let owned = self.search_requests(envs, candidates, k_max)?;
@@ -430,7 +430,7 @@ impl VecEnv {
                 candidates: c.clone(),
             })
             .collect();
-        Ok(search(&requests, k_max, opp, cfg))
+        Ok(search(&requests, k_max, opps, cfg))
     }
 
     /// Copies of the pending states of games `envs` with their decoded,

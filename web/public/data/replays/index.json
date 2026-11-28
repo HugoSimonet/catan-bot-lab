@@ -1,7 +1,49 @@
 [
  {
   "id": "ai-win-1",
-  "title": "Learned agent wins (74 turns)",
+  "title": "Learned agent wins (69 turns)",
+  "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
+  "players": [
+   "road_builder",
+   "learned",
+   "balanced",
+   "ows"
+  ],
+  "winner": 1,
+  "turns": 69,
+  "featured": true
+ },
+ {
+  "id": "ai-win-2",
+  "title": "Learned agent wins (69 turns)",
+  "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
+  "players": [
+   "road_builder",
+   "learned",
+   "balanced",
+   "ows"
+  ],
+  "winner": 1,
+  "turns": 69,
+  "featured": false
+ },
+ {
+  "id": "ai-win-3",
+  "title": "Learned agent wins (69 turns)",
+  "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
+  "players": [
+   "road_builder",
+   "learned",
+   "balanced",
+   "ows"
+  ],
+  "winner": 1,
+  "turns": 69,
+  "featured": false
+ },
+ {
+  "id": "ai-loss-4",
+  "title": "Balanced beats the learned agent (75 turns)",
   "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
   "players": [
    "ows",
@@ -9,50 +51,8 @@
    "learned",
    "balanced"
   ],
-  "winner": 2,
-  "turns": 74,
-  "featured": true
- },
- {
-  "id": "ai-win-2",
-  "title": "Learned agent wins (73 turns)",
-  "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
-  "players": [
-   "road_builder",
-   "learned",
-   "balanced",
-   "ows"
-  ],
-  "winner": 1,
-  "turns": 73,
-  "featured": false
- },
- {
-  "id": "ai-win-3",
-  "title": "Learned agent wins (73 turns)",
-  "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
-  "players": [
-   "road_builder",
-   "learned",
-   "balanced",
-   "ows"
-  ],
-  "winner": 1,
-  "turns": 73,
-  "featured": false
- },
- {
-  "id": "ai-loss-4",
-  "title": "Balanced beats the learned agent (76 turns)",
-  "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
-  "players": [
-   "balanced",
-   "ows",
-   "road_builder",
-   "learned"
-  ],
-  "winner": 0,
-  "turns": 76,
+  "winner": 3,
+  "turns": 75,
   "featured": false
  },
  {

@@ -163,3 +163,31 @@ style, replays and the website data, about 3 hours):
 ```powershell
 .\.venv\Scripts\python.exe -m catanbot.overnight final
 ```
+
+## 9. Re-tuning the look-ahead for the published network
+
+The look-ahead settings were tuned on the phase-2b network, which offered fewer plausible moves. `overnight
+retune` starts from the current settings (two turns ahead) on round 1's network and tries one change at a time:
+three turns ahead, switching moves only for a clear gain (`margin` 0.02, then 0.01 and 0.04), and a shorter
+shortlist (`min_prior` 0.02). It combines the ones that help, saves everything to `results/lookahead_tuning_r1.json`, then measures the
+chosen settings on the fresh games (the `distill_r1_retuned` step). That last step costs nothing if the current
+settings stay.
+
+It also runs a ceiling test: each seat's stand-in in the imagined futures is the bot really sitting there
+(`opponent: "actual"`). A player wouldn't know that, so it is never chosen. It only shows how much guessing each
+opponent's style from its moves could gain. Plan about 6 hours, or 9 if a new setting wins and is measured.
+
+```powershell
+.\.venv\Scripts\python.exe -m catanbot.overnight retune
+# If it chose new settings: the full evaluation and website data with them
+.\.venv\Scripts\python.exe -m catanbot.overnight final --lookahead tuned_r1
+```
+
+Result: switching only for a clear gain (`margin` 0.02) won on the tuning games (44.5% against 43.3%; 0.01 and 0.04
+were close) and, on the fresh games, took the published agent from 43.1% to 45.1% at the same cost per game. Three
+turns ahead and the shorter shortlist did not help, and the ceiling test gained only 0.6 points. The full evaluation
+now averages 46.4% over the ten tables (44.7% before), ahead of Balanced in its seat at all ten.
+
+The full evaluation saves each finished table to `results/evaluation_partial.json`: if the PC restarts (Windows
+Update did, once), run the same command again and it carries on from the next table. Pausing Windows Update
+before a long run avoids the restart altogether.

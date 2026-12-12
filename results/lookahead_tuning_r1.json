@@ -1,0 +1,300 @@
+{
+ "checkpoint": "runs/distill_r1/checkpoints/latest.pt",
+ "requested_games": 16384,
+ "seed": 10000000,
+ "table": [
+  "balanced",
+  "ows",
+  "road_builder"
+ ],
+ "base": {
+  "turns": 2
+ },
+ "variants": [
+  {
+   "key": "base",
+   "label": "Current settings (two turns ahead)",
+   "overrides": {
+    "turns": 2
+   },
+   "change": {},
+   "games": 16384,
+   "win_rate": 0.43316650390625,
+   "ci_low": 0.4255954989231063,
+   "ci_high": 0.4407688427971603,
+   "seconds": 3298.0849442481995,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 1084928,
+    "searched": 689384,
+    "changed": 299451,
+    "searched_frac": 0.6354191245870694,
+    "changed_frac": 0.2760100209414818
+   },
+   "diagnostic": false
+  },
+  {
+   "key": "turns3",
+   "label": "Three turns ahead",
+   "overrides": {
+    "turns": 3
+   },
+   "change": {
+    "turns": 3
+   },
+   "games": 16384,
+   "win_rate": 0.431884765625,
+   "ci_low": 0.4243167331991017,
+   "ci_high": 0.43948473288292345,
+   "seconds": 4638.216257095337,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 3,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 1043968,
+    "searched": 661612,
+    "changed": 293606,
+    "searched_frac": 0.633747394556155,
+    "changed_frac": 0.2812404211623345
+   },
+   "diagnostic": false
+  },
+  {
+   "key": "margin",
+   "label": "Switch moves only for a clear gain (0.02)",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.02
+   },
+   "change": {
+    "margin": 0.02
+   },
+   "games": 16384,
+   "win_rate": 0.445068359375,
+   "ci_low": 0.43747221294047317,
+   "ci_high": 0.4526902597063213,
+   "seconds": 3378.2946968078613,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.02,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 1105408,
+    "searched": 708744,
+    "changed": 157028,
+    "searched_frac": 0.6411605488652153,
+    "changed_frac": 0.14205433649837887
+   },
+   "diagnostic": false
+  },
+  {
+   "key": "prior2",
+   "label": "Shorter shortlist (moves of at least 2%)",
+   "overrides": {
+    "turns": 2,
+    "min_prior": 0.02
+   },
+   "change": {
+    "min_prior": 0.02
+   },
+   "games": 16384,
+   "win_rate": 0.42425537109375,
+   "ci_low": 0.4167061047350775,
+   "ci_high": 0.43184014921455793,
+   "seconds": 2463.2128007411957,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.02,
+    "margin": 0.0,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 1086464,
+    "searched": 556456,
+    "changed": 242721,
+    "searched_frac": 0.512171595193214,
+    "changed_frac": 0.22340454906927426
+   },
+   "diagnostic": false
+  },
+  {
+   "key": "actual",
+   "label": "Ceiling test: the real opponents as stand-ins",
+   "overrides": {
+    "turns": 2,
+    "opponent": "actual"
+   },
+   "change": {
+    "opponent": "actual"
+   },
+   "games": 16384,
+   "win_rate": 0.439208984375,
+   "ci_low": 0.43162466103319097,
+   "ci_high": 0.44682180869592825,
+   "seconds": 3185.172797203064,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.0,
+    "opponent": "actual",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 1078272,
+    "searched": 685805,
+    "changed": 296188,
+    "searched_frac": 0.636022265254036,
+    "changed_frac": 0.27468764838556503
+   },
+   "diagnostic": true
+  },
+  {
+   "key": "margin1",
+   "label": "Switch moves only for a clear gain (0.01)",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.01
+   },
+   "change": {
+    "margin": 0.01
+   },
+   "games": 16384,
+   "win_rate": 0.44097900390625,
+   "ci_low": 0.43339099591370733,
+   "ci_high": 0.4485946830301263,
+   "seconds": 3236.211036682129,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.01,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 1069056,
+    "searched": 682876,
+    "changed": 207969,
+    "searched_frac": 0.6387654154693486,
+    "changed_frac": 0.19453517869971265
+   },
+   "diagnostic": false
+  },
+  {
+   "key": "margin4",
+   "label": "Switch moves only for a clear gain (0.04)",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.04
+   },
+   "change": {
+    "margin": 0.04
+   },
+   "games": 16384,
+   "win_rate": 0.44451904296875,
+   "ci_low": 0.4369239594126046,
+   "ci_high": 0.45214013796065783,
+   "seconds": 3307.9563574790955,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.04,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 1085952,
+    "searched": 697895,
+    "changed": 84802,
+    "searched_frac": 0.6426573181871759,
+    "changed_frac": 0.07809000766148043
+   },
+   "diagnostic": false
+  }
+ ],
+ "chosen": {
+  "key": "margin",
+  "label": "Switch moves only for a clear gain (0.02)",
+  "overrides": {
+   "turns": 2,
+   "margin": 0.02
+  },
+  "win_rate": 0.445068359375
+ }
+}

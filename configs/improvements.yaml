@@ -51,6 +51,13 @@ steps:
     label: Round 2 + look-ahead
     checkpoint: runs/distill_r2/checkpoints/latest.pt
     lookahead: tuned
+  # `lookahead: tuned_r1` = the settings `overnight retune` chose for round 1's network
+  # (results/lookahead_tuning_r1.json: only switch moves for a clear gain). Reused for free if it kept the
+  # current settings.
+  - key: distill_r1_retuned
+    label: Learned + look-ahead, re-tuned
+    checkpoint: runs/distill_r1/checkpoints/latest.pt
+    lookahead: tuned_r1
   # Ablation: round 1's games with soft targets (distill --tau 0.1). The value head learns the same, but the
   # network stays as decisive as phase 2b, so the look-ahead searches as many decisions as before (round 1's
   # network made it search twice as many). Same gain with look-ahead => the better value head is the cause.

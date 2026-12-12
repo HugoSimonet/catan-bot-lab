@@ -42,7 +42,8 @@ class LookaheadConfig:
     min_prior: float = 0.005    # ignore candidates the policy gives less than this
     margin: float = 0.0         # required value gain over the policy's favourite
     #: Stand-in for opponents in imagined futures: a bot spec, several separated by commas
-    #: (seat s of imagined game j gets spec (j + s) % n), or "policy" for the agent's own network.
+    #: (seat s of imagined game j gets spec (j + s) % n), "policy" for the agent's own network,
+    #: or "actual" for the bot really sitting in each seat (a ceiling test: a player wouldn't know).
     opponent: str = "balanced"
     win: float = 1.0            # terminal values on the value head's scale
     loss: float = -1.0 / 3.0
@@ -154,12 +155,14 @@ class Lookahead:
             return
         self.calls += 1
         policy_opponents = c.opponent == "policy"
-        stand_in = "balanced" if policy_opponents else c.opponent
+        actual = c.opponent == "actual"
+        stand_in = "balanced" if policy_opponents or actual else c.opponent
         args = (env_idx[sel].tolist(), cands.reshape(-1).tolist(), k, sims, stand_in)
         seed = self.seed * 1_000_003 + self.calls
         if c.horizon == "turn":
             run = raw_env.rollouts(*args, seed=seed, win=c.win, loss=c.loss, max_own=c.max_own, turns=c.turns,
-                                   past_setup=past_setup, policy_opponents=policy_opponents)
+                                   past_setup=past_setup, policy_opponents=policy_opponents,
+                                   actual_opponents=actual)
             # The agent (and with opponent="policy", everyone) plays on with the policy.
             while True:
                 ids, p_obs, p_mask = run.pending()
@@ -169,8 +172,9 @@ class Lookahead:
                 run.step(ids.tolist(), acts.tolist())
             obs, mask, slot, term, count = run.leaves()
         elif c.horizon == "decision":
-            if policy_opponents or c.turns != 1 or past_setup:
-                raise ValueError("the decision horizon supports none of: opponent='policy', turns, past_setup")
+            if policy_opponents or actual or c.turns != 1 or past_setup:
+                raise ValueError("the decision horizon supports none of: opponent='policy'/'actual', turns, "
+                                 "past_setup")
             obs, mask, slot, term, count = raw_env.search(*args, seed=seed, win=c.win, loss=c.loss)
         else:
             raise ValueError(f"unknown horizon {c.horizon!r}")

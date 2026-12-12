@@ -40,6 +40,8 @@ export default function Improving() {
   const la = { ...DEFAULT_LA, ...(baseLa ?? lav?.variants[lav.variants.length - 1]?.lookahead ?? {}) };
   const variant = (key: string) => lav?.variants.find((v) => v.key === key);
   const distill = s.distill ?? [];
+  const ceiling = s.lookahead_retuning?.variants.find((v) => v.diagnostic);
+  const ceilingBase = s.lookahead_retuning?.variants.find((v) => v.key === "base");
   const cols = [p1, p2, p2b].filter((ph): ph is TrainingPhase => !!ph);
 
   return (
@@ -57,8 +59,8 @@ export default function Improving() {
             </>
           )}{" "}
           Four changes followed: more training aimed at the opponents it was losing to, a look-ahead that imagines
-          the next turns before an uncertain move, re-tuning that look-ahead, and teaching the network from the
-          look-ahead&apos;s own games.
+          the next turns before an uncertain move, re-tuning that look-ahead (twice), and teaching the network from
+          the look-ahead&apos;s own games.
           {final && first && final !== first && (
             <>
               {" "}Together they take it to <strong className="text-fg">{pct(final.win_rate)}</strong> ({pts(final.win_rate - first.win_rate)}).
@@ -311,6 +313,8 @@ export default function Improving() {
 
       {distill.some((d) => d.key === "distill_r1") && <DistillSection step={step} runs={distill} />}
 
+      {s.lookahead_retuning && <RetuneAgainSection step={step} />}
+
       <section className="prose-body max-w-3xl">
         <h2 className="font-display text-2xl font-semibold">What the look-ahead is allowed to know</h2>
         <ul>
@@ -326,7 +330,14 @@ export default function Improving() {
           <li>
             <strong>A stand-in for opponents.</strong> In the imagined futures, every opponent is played by the
             Balanced bot. The real opponents can be different strategies: the look-ahead doesn&apos;t know who it is
-            playing. A mix of all five strategies, or the agent&apos;s own network, did no better as stand-ins.
+            playing. A mix of all five strategies, or the agent&apos;s own network, did no better as stand-ins
+            {ceiling && ceilingBase && (
+              <>
+                , and even the real opponents gained only {pts(ceiling.win_rate - ceilingBase.win_rate)} in a
+                ceiling test (section 6)
+              </>
+            )}
+            .
           </li>
           <li>
             <strong>A cost.</strong> Games take longer, because hundreds of imagined turns are simulated in Rust and
@@ -705,9 +716,127 @@ function DistillSection({ step, runs }: { step: StepFn; runs: DistillRun[] }) {
               {fmtInt(r2.generation.reduce((n, x) => n + x.games, 0))} in all. It pushed the same effect too far: the
               look-ahead searched {pct(searched("distill_r2_tuned") ?? 0, 0)} of decisions and won{" "}
               {pct(step("distill_r2_tuned")!.win_rate)}, less than round 1. Probably, with only {sims} imagined futures
-              per move, searching almost every decision lets more moves win on lucky futures. Round 1&apos;s network,
-              with the re-tuned look-ahead, is the published agent.
+              per move, searching almost every decision lets more moves win on lucky futures. Round 1&apos;s network
+              is the published agent.
             </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Display order of the second re-tune's rows (anything else follows, ceiling tests last). */
+const RETUNE_ORDER = ["base", "turns3", "margin1", "margin", "margin4", "prior2"];
+
+function RetuneAgainSection({ step }: { step: StepFn }) {
+  const t = SUMMARY.lookahead_retuning!;
+  const v = (key: string) => t.variants.find((x) => x.key === key);
+  const base = v("base") ?? t.variants[0];
+  const chosen = v(t.chosen.key) ?? base;
+  const rank = (key: string) => (RETUNE_ORDER.includes(key) ? RETUNE_ORDER.indexOf(key) : RETUNE_ORDER.length);
+  const rows = [...t.variants].sort((a, b) => Number(!!a.diagnostic) - Number(!!b.diagnostic) || rank(a.key) - rank(b.key));
+  const singles = t.variants.filter((x) => x.key !== base.key && x.key !== "combined").length;
+  const ms = (x: { seconds: number; games: number }) => Math.round((1000 * x.seconds) / x.games);
+  const before = step("distill_r1_tuned");
+  const after = step("distill_r1_retuned");
+  const margin = Number(t.chosen.overrides.margin ?? 0);
+  const turns3 = v("turns3");
+  const prior2 = v("prior2");
+  const margin4 = v("margin4");
+  const ceiling = t.variants.find((x) => x.diagnostic);
+  const searched = before?.lookahead?.searched_frac;
+  const searchedBefore = step("phase2b_tuned")?.lookahead?.searched_frac;
+  return (
+    <section>
+      <SectionTitle
+        title="6 · Re-tuning it again for the new network"
+        sub={`Round 1's network ${searched != null && searchedBefore != null ? `makes the look-ahead search ${pct(searched, 0)} of decisions instead of ${pct(searchedBefore, 0)}, so` : "behaves differently, so"} its settings were tuned again, starting from the current ones (two turns ahead): ${singles} changes on ${fmtInt(base.games)} tuning games each, against ${t.table.map(botLabel).join(", ")}.`}
+      />
+      <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr] lg:items-start">
+        <div className="card overflow-x-auto p-2 sm:p-4">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Change</th>
+                <th>Win rate</th>
+                <th>vs before</th>
+                <th>Moves changed</th>
+                <th>Per game</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((x) => (
+                <tr
+                  key={x.key}
+                  className={x.key === t.chosen.key ? "font-semibold" : x.diagnostic ? "italic text-muted" : ""}
+                >
+                  <td>
+                    {x.key === base.key ? "Current settings" : x.label}
+                    {x.key === t.chosen.key ? " (chosen)" : x.diagnostic ? " (not used)" : ""}
+                  </td>
+                  <td>{pct(x.win_rate, 1)}</td>
+                  <td>{x.key === base.key ? "–" : pts(x.win_rate - base.win_rate)}</td>
+                  <td>{x.changed_frac != null ? pct(x.changed_frac, 0) : "–"}</td>
+                  <td>{ms(x)} ms</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="px-2 pb-1 pt-3 text-xs text-muted">
+            The same games for every row (95% intervals about ±0.8 points; the comparison between rows is tighter, as
+            every row faces the same boards and dice). &quot;Moves changed&quot;: share of all its decisions where the
+            look-ahead overrode the network.
+          </p>
+        </div>
+        <div className="prose-body">
+          <p>
+            <strong>Only switching for a clear gain</strong> won. The look-ahead now keeps the network&apos;s move
+            unless another one scores at least {margin} higher, on a scale where a win counts 1 and a loss −⅓: about{" "}
+            {(75 * margin).toFixed(1)} percentage points of winning chance. That halves the moves it changes (
+            {base.changed_frac != null && chosen.changed_frac != null
+              ? `${pct(base.changed_frac, 0)} → ${pct(chosen.changed_frac, 0)} of decisions`
+              : "about half"}
+            ) and gains {pts(chosen.win_rate - base.win_rate)} on the tuning games.
+            {margin4?.changed_frac != null && (
+              <>
+                {" "}At 0.04 it changes only {pct(margin4.changed_frac, 0)} of moves and keeps almost all of that gain.
+              </>
+            )}{" "}
+            Section 5 found that most overrides are close calls {before?.lookahead?.sims ?? 16} imagined futures
+            can&apos;t separate. Many of them were luck, and they cost games.
+          </p>
+          <p>
+            {turns3 && (
+              <>
+                Looking three turns ahead added nothing ({pts(turns3.win_rate - base.win_rate)}) for{" "}
+                {Math.round(100 * (ms(turns3) / ms(base) - 1))}% more time per game.{" "}
+              </>
+            )}
+            {prior2 && (
+              <>
+                A shorter shortlist lost {pts(prior2.win_rate - base.win_rate).replace("−", "")}: it searched fewer
+                decisions, round 1&apos;s gain in reverse.
+              </>
+            )}
+          </p>
+          {before && after && (
+            <p>
+              On the evaluation games, the published agent goes from {pct(before.win_rate)} to{" "}
+              <strong>{pct(after.win_rate)}</strong> ({pts(after.win_rate - before.win_rate)}), at the same cost per
+              game.
+            </p>
+          )}
+          {ceiling && (
+            <>
+              <h3>What if it knew who it was playing?</h3>
+              <p>
+                In the imagined futures, every opponent is played by the Balanced bot. The ceiling test gave each seat
+                the bot really sitting there, which a player can&apos;t know. It gained only{" "}
+                {pts(ceiling.win_rate - base.win_rate)}, so teaching the agent to guess its opponents&apos; styles
+                from their moves could add at most about that much.
+              </p>
+            </>
           )}
         </div>
       </div>

@@ -564,10 +564,13 @@ impl PyVecEnv {
     /// (same arguments as `search`). `max_own` caps the agent's own moves per
     /// turn; `turns` is how many times the opponents move before scoring;
     /// `past_setup` plays opening placements through the placement phase;
-    /// `policy_opponents` hands the opponents' decisions back to the caller too.
+    /// `policy_opponents` hands the opponents' decisions back to the caller too;
+    /// `actual_opponents` gives each seat the bot really playing it in that game
+    /// (seats played by a policy get the first `opponent` spec). It uses knowledge
+    /// a player wouldn't have, to measure what guessing the opponents could gain.
     #[pyo3(signature = (envs, candidates, k, sims, opponent = "balanced".to_string(), seed = 0,
                         win = 1.0, loss = -1.0 / 3.0, max_own = 40, turns = 1, past_setup = false,
-                        policy_opponents = false))]
+                        policy_opponents = false, actual_opponents = false))]
     #[allow(clippy::too_many_arguments)]
     fn rollouts(
         &self,
@@ -584,8 +587,9 @@ impl PyVecEnv {
         turns: u32,
         past_setup: bool,
         policy_opponents: bool,
+        actual_opponents: bool,
     ) -> PyResult<PyRollouts> {
-        let opps = parse_stand_ins(&opponent)?;
+        let mut opps = parse_stand_ins(&opponent)?;
         let horizon = Horizon {
             turns: turns.max(1),
             max_own,
@@ -603,6 +607,25 @@ impl PyVecEnv {
             .inner
             .search_requests(&envs, &candidates, k)
             .map_err(err)?;
+        // The environment's own bot specs, then the fallback for policy seats.
+        let seats: Option<Vec<[usize; NUM_PLAYERS]>> = actual_opponents.then(|| {
+            let fallback = self.inner.specs.len();
+            opps = self
+                .inner
+                .specs
+                .iter()
+                .cloned()
+                .chain([opps[0].clone()])
+                .collect();
+            envs.iter()
+                .map(|&e| {
+                    self.inner.envs[e].lineup.map(|s| match s {
+                        SeatSpec::Bot(b) => b as usize,
+                        SeatSpec::Policy(_) => fallback,
+                    })
+                })
+                .collect()
+        });
         let inner = py.detach(|| {
             let requests: Vec<SearchRequest> = owned
                 .iter()
@@ -611,7 +634,7 @@ impl PyVecEnv {
                     candidates: c.clone(),
                 })
                 .collect();
-            Rollouts::new(&requests, k, opps, cfg, horizon)
+            Rollouts::with_seats(&requests, seats.as_deref(), k, opps, cfg, horizon)
         });
         Ok(PyRollouts { inner })
     }

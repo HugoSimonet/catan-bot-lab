@@ -176,13 +176,9 @@ export interface Summary {
   improvements?: Improvements;
   lookahead_variants?: { checkpoint: string; table: string[]; variants: LookaheadVariant[] };
   /** Re-tuning the look-ahead on the phase-2b network (tuning seeds, not the evaluation seeds). */
-  lookahead_tuning?: {
-    checkpoint: string;
-    table: string[];
-    seed: number;
-    chosen: { key: string; label: string; overrides: Record<string, unknown>; win_rate: number };
-    variants: TuningVariant[];
-  };
+  lookahead_tuning?: LookaheadTuning;
+  /** Re-tuning it again on round 1's network, starting from the settings chosen above. */
+  lookahead_retuning?: LookaheadTuning;
   /** Learning from the look-ahead (expert iteration), one entry per trained network. */
   distill?: DistillRun[];
   style?: { metrics: { key: string; label: string; format?: "pct" | "num" }[]; rows: StyleRow[] };
@@ -258,10 +254,25 @@ export interface LookaheadVariant {
   lookahead: Partial<LookaheadStats>;
 }
 
+export interface LookaheadTuning {
+  checkpoint: string;
+  table: string[];
+  seed: number;
+  chosen: { key: string; label: string; overrides: Record<string, unknown>; win_rate: number };
+  /** Settings every variant starts from (empty = the defaults). */
+  base: Record<string, unknown>;
+  variants: TuningVariant[];
+}
+
 export interface TuningVariant {
   key: string;
   label: string;
+  /** The full settings played. */
   overrides: Record<string, unknown>;
+  /** What this variant changed from the base settings (absent in the first tuning run). */
+  change?: Record<string, unknown> | null;
+  /** Uses knowledge a player wouldn't have: measured, never chosen. */
+  diagnostic?: boolean;
   games: number;
   win_rate: number;
   ci_low: number;

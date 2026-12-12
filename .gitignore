@@ -14,6 +14,7 @@ __pycache__/
 
 # Training / simulation outputs (large)
 results/raw/
+results/*_partial.json
 results/*.csv
 results/*.parquet
 checkpoints/

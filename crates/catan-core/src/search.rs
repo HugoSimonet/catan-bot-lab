@@ -441,6 +441,8 @@ struct Job {
     me: u8,
     sim: usize,
     seed: u64,
+    /// Stand-in per seat (index into the stand-in specs), or `None` for the rotation.
+    seats: Option<[usize; NUM_PLAYERS]>,
     state: GameState,
     bots: [Option<Box<dyn Bot>>; NUM_PLAYERS],
     /// Whether the root decision was an opening placement.
@@ -501,8 +503,12 @@ impl Job {
             } else {
                 let seat = s.acting as usize;
                 let (sim, seed) = (self.sim, self.seed);
+                let spec = match self.seats {
+                    Some(m) => &opps[m[seat]],
+                    None => stand_in(opps, sim, seat),
+                };
                 self.bots[seat]
-                    .get_or_insert_with(|| stand_in(opps, sim, seat).build(bot_seed(seed, seat)))
+                    .get_or_insert_with(|| spec.build(bot_seed(seed, seat)))
                     .act(s, legal)
             };
             if s.acting != self.me {
@@ -534,7 +540,28 @@ impl Rollouts {
         cfg: SearchConfig,
         horizon: Horizon,
     ) -> Rollouts {
+        Self::with_seats(requests, None, k_max, opps, cfg, horizon)
+    }
+
+    /// Like [`Rollouts::new`], but with `seats`, seat `s` of request `r` is
+    /// played by `opps[seats[r][s]]` in every imagined game (instead of the
+    /// rotation through `opps`), e.g. the bot really sitting there.
+    pub fn with_seats(
+        requests: &[SearchRequest],
+        seats: Option<&[[usize; NUM_PLAYERS]]>,
+        k_max: usize,
+        opps: Vec<BotSpec>,
+        cfg: SearchConfig,
+        horizon: Horizon,
+    ) -> Rollouts {
         assert!(!opps.is_empty(), "at least one stand-in bot spec");
+        if let Some(seats) = seats {
+            assert_eq!(seats.len(), requests.len(), "one seat map per request");
+            assert!(
+                seats.iter().flatten().all(|&i| i < opps.len()),
+                "seat map index out of range"
+            );
+        }
         let mut jobs = Vec::new();
         for (r, req) in requests.iter().enumerate() {
             let me = req.state.acting;
@@ -550,6 +577,7 @@ impl Rollouts {
                         me,
                         sim: j,
                         seed,
+                        seats: seats.map(|m| m[r]),
                         state,
                         bots: Default::default(),
                         root_setup: req.state.is_setup(),
@@ -837,6 +865,28 @@ mod rollout_tests {
         for job in ro.jobs.iter().filter(|j| j.status == Status::Leaf) {
             assert_eq!(job.state.acting, job.me);
         }
+    }
+
+    #[test]
+    fn seat_maps_pick_the_stand_in_of_each_seat() {
+        let balanced = BotSpec::preset("balanced").unwrap();
+        let ows = BotSpec::preset("ows").unwrap();
+        let states = roots(false);
+        let reqs = requests(&states);
+        let leaves = |mut ro: Rollouts| {
+            play_out(&mut ro);
+            let b = ro.leaves();
+            (b.obs, b.leaf_slot, b.terminal_sum, b.count)
+        };
+        let h = Horizon::next_turn(40);
+        let only = leaves(Rollouts::new(&reqs, 3, vec![balanced.clone()], cfg(), h));
+        // Every seat mapped to Balanced = Balanced alone, whatever else is in the list.
+        let all0 = vec![[0; NUM_PLAYERS]; reqs.len()];
+        let opps = vec![balanced.clone(), ows.clone()];
+        let mapped = Rollouts::with_seats(&reqs, Some(&all0), 3, opps.clone(), cfg(), h);
+        assert_eq!(leaves(mapped), only);
+        // ... and the rotation through both specs plays differently.
+        assert_ne!(leaves(Rollouts::new(&reqs, 3, opps, cfg(), h)), only);
     }
 
     #[test]

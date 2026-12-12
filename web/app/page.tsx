@@ -115,7 +115,8 @@ export default function Home() {
             <p className="mt-2 leading-relaxed text-muted">
               The first training run left the AI just behind the best strategy. A diagnosis of what it was practising
               against led to more focused training, a look-ahead now imagines the next two turns before uncertain
-              moves, and the network learned from the look-ahead&apos;s own games.
+              moves and steps in when it finds a clearly better one, and the network learned from the
+              look-ahead&apos;s own games.
             </p>
             <Link href="/improving/" className="link mt-3 inline-block text-sm font-semibold">how it got better →</Link>
           </div>

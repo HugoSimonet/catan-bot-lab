@@ -8,6 +8,7 @@ an interruption resumes where it stopped.
     python -m catanbot.overnight distill --round 1   # learn from the look-ahead (~6 h)
     python -m catanbot.overnight distill --round 2   # again, from round 1's network, on both rounds' games
     python -m catanbot.overnight final               # full evaluation of the final agent + website data (~3 h)
+    python -m catanbot.overnight retune              # re-tune the look-ahead for the published network (~6-9 h)
 
 Every run ends by measuring the new steps of ``configs/improvements.yaml`` on
 the fresh evaluation games (``pipeline improvements``).
@@ -96,9 +97,17 @@ def distill(round_: int, games: int, hours: float) -> None:
     pipeline.improvements()
 
 
-def final(checkpoint: str, games: int) -> None:
-    la = pipeline.lookahead_from_arg("tuned")
-    _stage(f"evaluate {checkpoint} with the tuned look-ahead on all ten tables")
+def retune(games: int) -> None:
+    _stage(f"re-tune the look-ahead for {FINAL} ({games:,} games per variant)")
+    pipeline.tune_lookahead(FINAL, games, variants=pipeline.RETUNE_VARIANTS, base=pipeline.RETUNE_BASE,
+                            path=pipeline.RETUNING)
+    _stage("measure on the fresh evaluation games")
+    pipeline.improvements()
+
+
+def final(checkpoint: str, games: int, lookahead: str = "tuned") -> None:
+    la = pipeline.lookahead_from_arg(lookahead)
+    _stage(f"evaluate {checkpoint} with the {lookahead} look-ahead {la} on all ten tables")
     pipeline.evaluate_checkpoint(checkpoint, games, la, FINAL_SEED)
     _stage("play-style games")
     pipeline.style(checkpoint, max(2000, games // 5), la)
@@ -119,14 +128,19 @@ def main() -> None:
     f = sub.add_parser("final")
     f.add_argument("--checkpoint", default=FINAL)
     f.add_argument("--games", type=int, default=40_000)
+    f.add_argument("--lookahead", default="tuned", help="look-ahead settings: tuned, tuned_r1 or JSON")
+    r = sub.add_parser("retune")
+    r.add_argument("--games", type=int, default=16_384)
     args = ap.parse_args()
     _log_to(f"overnight_{args.cmd}" + (f"_r{args.round}" if args.cmd == "distill" else ""))
     t0 = time.time()
     try:
         if args.cmd == "tune":
             tune(args.games)
+        elif args.cmd == "retune":
+            retune(args.games)
         elif args.cmd == "final":
-            final(args.checkpoint, args.games)
+            final(args.checkpoint, args.games, args.lookahead)
         else:
             distill(args.round, args.games, args.hours)
     except BaseException:

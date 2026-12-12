@@ -19,12 +19,20 @@ export function mainSteps() {
   return (SUMMARY.improvements?.steps ?? []).filter((st) => !st.ablation);
 }
 
-/** The published agent's step: the one the final evaluation played, else the best main step. */
+/** Look-ahead settings that decide which moves are played (the rest are statistics). */
+const LA_SETTINGS = ["k", "sims", "threshold", "min_prior", "margin", "opponent", "horizon", "turns"] as const;
+
+/** The published agent's step: same network and look-ahead settings as the final evaluation, else the best. */
 export function finalStep() {
   const steps = mainSteps();
   const ev = SUMMARY.evaluation?.[0];
+  const sameLookahead = (la: Record<string, unknown> | undefined) =>
+    ev?.lookahead
+      ? la?.searched_frac != null &&
+        LA_SETTINGS.every((k) => (la[k] ?? (k === "turns" ? 1 : undefined)) === (ev.lookahead as Record<string, unknown>)[k])
+      : la?.searched_frac == null;
   const played = ev?.checkpoint
-    ? steps.find((st) => st.checkpoint === ev.checkpoint && (st.lookahead?.searched_frac != null) === !!ev.lookahead)
+    ? steps.find((st) => st.checkpoint === ev.checkpoint && sameLookahead(st.lookahead as Record<string, unknown>))
     : undefined;
   return played ?? [...steps].sort((a, b) => b.win_rate - a.win_rate)[0];
 }

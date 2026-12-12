@@ -73,14 +73,15 @@ the three strongest tuned strategies, all seats rotated, on seeds no setting was
 | Phase 2b + look-ahead | 37.9% | 37.5–38.4% |
 | Phase 2b + re-tuned look-ahead (two turns ahead) | 40.1% | 39.6–40.5% |
 | Learned from its look-ahead | 32.5% | 32.0–32.9% |
-| **Learned from its look-ahead + look-ahead** | **43.1%** | 42.6–43.5% |
+| Learned from its look-ahead + look-ahead | 43.1% | 42.6–43.5% |
 | A second round of learning + look-ahead | 41.7% | 41.2–42.1% |
+| **Learned from its look-ahead + look-ahead re-tuned for it** | **45.1%** | 44.6–45.6% |
 | *Balanced in the agent's seat* | *28.9%* | *28.5–29.4%* |
 
 **It beats the best strategy at every table.** In the final agent's games against the top three, the bots win
-21.6% (Balanced), 20.5% (Ore-Wheat-Sheep) and 14.8% (Road Builder). The tuned Balanced bot, put in the agent's
+20.7% (Balanced), 19.5% (Ore-Wheat-Sheep) and 14.7% (Road Builder). The tuned Balanced bot, put in the agent's
 seat against the same opponents, wins 28.9%. Across all ten tables of three strategies, the final agent averages
-44.7% against 34.7% for Balanced in its seat (the first agent averaged 26.0%), and it is ahead at all ten tables
+46.4% against 34.7% for Balanced in its seat (the first agent averaged 26.0%), and it is ahead at all ten tables
 with non-overlapping confidence intervals.
 
 **What made the difference** ([full story](https://catan-bot-lab.vercel.app/improving/)):
@@ -103,12 +104,17 @@ with non-overlapping confidence intervals.
   searched 64% of decisions instead of 30%. A side test with soft targets learned the same value head but kept
   the old choices, and gained nothing (39.8%). A second round pushed the search to 86% of decisions and lost 1.4
   points, so round 1 is the published agent.
+- **Re-tuning it again.** Round 1's network made the look-ahead override it on 28% of all decisions, mostly close
+  calls that 16 imagined futures can't separate. Switching only when another move scores clearly better (by 0.02,
+  about 1.5 points of winning chance) halves the overrides and adds 2.0 points (43.1% to 45.1%). Three turns ahead
+  and a shorter shortlist did not help. A ceiling test that gave the look-ahead the real opponents as stand-ins,
+  which a player can't know, gained only 0.6 points, so guessing opponents' styles isn't worth building.
 
 **What it learned.** Nobody showed it a strategy. It settled on a hybrid of Ore-Wheat-Sheep and Dev-Card Rush:
 
 - it opens heavier on ore and wheat than Balanced (49% of opening production vs 40%);
-- it buys 6.6 dev cards a game (Dev-Card Rush 7.8, Balanced 1.7);
-- it holds Largest Army at the end of 52% of its games;
+- it buys 7.0 dev cards a game (Dev-Card Rush 7.8, Balanced 1.7);
+- it holds Largest Army at the end of 56% of its games;
 - it builds its first city around turn 30, twelve turns before Balanced;
 - it mostly ignores Longest Road (11% of games vs 29% for Balanced).
 
@@ -157,7 +163,8 @@ the network on games played with the look-ahead (expert iteration).
 see, so the search never peeks at real hidden cards or future dice, and every candidate gets the same futures.
 The agent finishes its turn with its own policy, the opponents are played by the Balanced bot as a stand-in,
 and the agent's value network scores the position after two rounds of opponents' turns (re-tuned for the
-phase-2b network; the first version stopped at the agent's next turn). A first version that scored moves at the
+phase-2b network; the first version stopped at the agent's next turn), and it replaces the network's move only
+when another one scores clearly better (re-tuned for the final network). A first version that scored moves at the
 agent's very next decision gained almost nothing; playing every candidate to the same point is what made it
 work.
 
@@ -187,12 +194,14 @@ python -m catanbot.pipeline sweeps
 python -m catanbot.train --config configs/main.yaml
 python -m catanbot.train --config configs/phase2.yaml
 python -m catanbot.train --config configs/phase2b.yaml
-# Re-tune the look-ahead (~4 h), learn from it (~7 h), measuring each step on fresh seeds; logs in logs/
+# Re-tune the look-ahead (~4 h), learn from it (~7 h), re-tune it for the new network (~6 h),
+# measuring each step on fresh seeds; logs in logs/
 python -m catanbot.overnight tune
 python -m catanbot.overnight distill --round 1
+python -m catanbot.overnight retune
 python -m catanbot.pipeline improvements        # every step in configs/improvements.yaml (reuses results)
 # Final agent: ten tables, play style, replays and the website data (~3 h)
-python -m catanbot.overnight final
+python -m catanbot.overnight final --lookahead tuned_r1
 
 # Website data + site
 python -m catanbot.pipeline export

@@ -177,6 +177,7 @@ def test_league_lineups_and_stats():
     {"turns": 2},
     {"opponent": "policy"},
     {"opponent": "balanced,ows"},
+    {"opponent": "actual"},
     {"setup_k": 4, "setup_sims": 1, "past_setup": True},
 ])
 def test_lookahead_plays_legal_moves(options):
@@ -245,3 +246,97 @@ def test_soft_target_tilts_towards_better_candidates():
     assert torch.allclose(t[1], old[1].exp())  # no candidates: the old policy
     assert t[0, 3] < 1e-6  # illegal moves stay impossible
 
+
+
+def _fake_evaluate(calls, win_rates):
+    """Stand-in for evaluate.evaluate: records the look-ahead settings, returns a fixed win rate."""
+    from types import SimpleNamespace
+
+    def evaluate(net, table, games, num_envs, device, lookahead=None, seed=0):
+        calls.append(lookahead)
+        wr = win_rates(lookahead)
+        return SimpleNamespace(games=games, win_rate=wr, ci_low=wr - 0.01, ci_high=wr + 0.01, avg_vp=8.0,
+                               opponent_win_rate={}, seat_win_rate=[wr] * 4, seconds=1.0, lookahead={},
+                               line=lambda: "fake")
+    return evaluate
+
+
+def test_tune_combines_only_different_settings(tmp_path, monkeypatch):
+    from catanbot import pipeline
+
+    calls = []
+    rates = {(2, 0.0, 0.005): 0.40, (2, 0.01, 0.005): 0.43, (2, 0.04, 0.005): 0.42, (2, 0.0, 0.002): 0.41}
+    monkeypatch.setattr(pipeline, "load_policy", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline, "evaluate", _fake_evaluate(
+        calls, lambda c: rates.get((c.turns, c.margin, c.min_prior), 0.45 if c.opponent == "balanced" else 0.5)))
+    variants = [("base", "base", {}), ("m1", "m1", {"margin": 0.01}), ("m4", "m4", {"margin": 0.04}),
+                ("wide", "wide", {"min_prior": 0.002}), ("actual", "actual", {"opponent": "actual"})]
+    out = pipeline.tune_lookahead("ckpt", 64, variants=variants, base={"turns": 2}, path=tmp_path / "t.json")
+    combined = out["variants"][-1]
+    # m1 and m4 change the same setting: only the better one is combined (with wide).
+    assert combined["key"] == "combined" and combined["overrides"] == {"turns": 2, "margin": 0.01, "min_prior": 0.002}
+    # The ceiling test is measured but never chosen, even when it wins.
+    assert out["variants"][4]["diagnostic"] and out["chosen"]["key"] == "combined"
+    # A rerun reuses everything.
+    n = len(calls)
+    pipeline.tune_lookahead("ckpt", 64, variants=variants, base={"turns": 2}, path=tmp_path / "t.json")
+    assert len(calls) == n
+
+
+def test_improvements_resolves_lookahead_settings(tmp_path, monkeypatch):
+    from catanbot import pipeline
+
+    res = tmp_path / "results"
+    res.mkdir()
+    for f in ("tournament.json",):
+        (res / f).write_text((pipeline.RESULTS / f).read_text())
+    (res / "tuned_r1.json").write_text(json.dumps({"chosen": {"overrides": {"turns": 2, "margin": 0.02}}}))
+    ckpt = tmp_path / "net.pt"
+    ckpt.write_text("")
+    spec = tmp_path / "spec.yaml"
+    spec.write_text(f"games: 40\nseed: 5\nsteps:\n"
+                    f"  - {{key: alone, label: alone, checkpoint: '{ckpt.as_posix()}'}}\n"
+                    f"  - {{key: la, label: la, checkpoint: '{ckpt.as_posix()}', lookahead: {{}}}}\n"
+                    f"  - {{key: r1, label: r1, checkpoint: '{ckpt.as_posix()}', lookahead: tuned_r1}}\n"
+                    f"  - {{key: missing, label: missing, checkpoint: '{ckpt.as_posix()}', lookahead: tuned}}\n")
+    calls = []
+    monkeypatch.setattr(pipeline, "RESULTS", res)
+    monkeypatch.setattr(pipeline, "TUNED", {"tuned": res / "none.json", "tuned_r1": res / "tuned_r1.json"})
+    monkeypatch.setattr(pipeline, "load_policy", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline, "evaluate", _fake_evaluate(calls, lambda c: 0.4))
+    out = pipeline.improvements(str(spec))
+    assert [s["key"] for s in out["steps"]] == ["alone", "la", "r1"]  # no "tuned" settings yet: skipped
+    assert calls[0] is None and calls[1].margin == 0.0 and (calls[2].turns, calls[2].margin) == (2, 0.02)
+
+
+def test_evaluation_resumes_after_an_interruption(tmp_path, monkeypatch):
+    from catanbot import pipeline
+    from catanbot.lookahead import LookaheadConfig
+
+    res = tmp_path / "results"
+    res.mkdir()
+    (res / "tournament.json").write_text((pipeline.RESULTS / "tournament.json").read_text())
+    calls = []
+    fake = _fake_evaluate(calls, lambda c: 0.4)
+
+    def evaluate(net, table, *a, **k):
+        if len(calls) == 3 and not resumed:
+            raise KeyboardInterrupt  # e.g. the PC restarts
+        return fake(net, table, *a, **k)
+
+    monkeypatch.setattr(pipeline, "RESULTS", res)
+    monkeypatch.setattr(pipeline, "load_policy", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline, "evaluate", evaluate)
+    monkeypatch.setattr(pipeline, "_baseline", lambda bot, table, n, seed: {"bot": bot, "win_rate": 0.3})
+    la = LookaheadConfig(turns=2, margin=0.02)
+    resumed = False
+    with pytest.raises(KeyboardInterrupt):
+        pipeline.evaluate_checkpoint("ckpt", 40, la, seed=5)
+    assert len(json.loads((res / "evaluation_partial.json").read_text())["rows"]) == 3
+    resumed = True
+    rows = pipeline.evaluate_checkpoint("ckpt", 40, la, seed=5)
+    assert len(rows) == 10 and len(calls) == 10  # 3 before the interruption + the 7 left
+    assert not (res / "evaluation_partial.json").exists() and (res / "evaluation.json").exists()
+    # Different settings start over.
+    pipeline.evaluate_checkpoint("ckpt", 40, LookaheadConfig(turns=2), seed=5)
+    assert len(calls) == 20

@@ -288,10 +288,35 @@ RETUNE_VARIANTS: list[tuple[str, str, dict]] = [
     ("margin4", "Switch moves only for a clear gain (0.04)", {"margin": 0.04}),
 ]
 RETUNING = RESULTS / "lookahead_tuning_r1.json"
+#: Round four (`overnight opening`): the opening placements. The look-ahead overrides the network's
+#: first settlements far more often, and by wider margins, than any other move, yet compares only
+#: two or three spots there (moves below 0.5% are never tried). Placements are two decisions a game,
+#: so they can get a much wider shortlist and more, longer imagined futures at little cost.
+OPENING_BASE = {"turns": 2, "margin": 0.02}
+OPENING_VARIANTS: list[tuple[str, str, dict]] = [
+    ("base", "Current settings", {}),
+    ("open_wide", "Openings: compare the network's top 12 spots", {"setup_k": 12, "setup_min_prior": 0.0}),
+    ("open_wide_sims", "Openings: top 12 spots, 64 futures each",
+     {"setup_k": 12, "setup_min_prior": 0.0, "setup_sims": 64}),
+    ("open_deep", "Openings: four turns ahead", {"setup_turns": 4}),
+]
+OPENING = RESULTS / "lookahead_tuning_opening.json"
+#: Second opening night (`overnight opening --round 2`): of the first night's changes only looking four turns
+#: ahead helped. The wider shortlists lost: the spots the network dismisses are rightly dismissed, and the best
+#: of twelve noisy scores is often just a lucky one. It starts from four turns and looks further still, or
+#: imagines more futures per spot.
+OPENING2_BASE = {**OPENING_BASE, "setup_turns": 4}
+OPENING2_VARIANTS: list[tuple[str, str, dict]] = [
+    ("base", "Openings four turns ahead", {}),
+    ("open_deep6", "Openings: six turns ahead", {"setup_turns": 6}),
+    ("open_deep8", "Openings: eight turns ahead", {"setup_turns": 8}),
+    ("open_sims", "Openings: 64 imagined futures per spot", {"setup_sims": 64}),
+]
+OPENING2 = RESULTS / "lookahead_tuning_opening2.json"
 #: Variants that use knowledge a player wouldn't have: measured, never chosen or combined.
 DIAGNOSTIC = {"actual"}
 #: Names for chosen settings (`--lookahead tuned`, `lookahead: tuned_r1` in configs/improvements.yaml).
-TUNED = {"tuned": TUNING, "tuned_r1": RETUNING}
+TUNED = {"tuned": TUNING, "tuned_r1": RETUNING, "tuned_open": OPENING, "tuned_open2": OPENING2}
 #: A change is kept if it beats the base settings by at least this much on the tuning games.
 TUNE_MIN_GAIN = 0.005
 
@@ -303,7 +328,8 @@ def tuned_lookahead(name: str = "tuned") -> LookaheadConfig | None:
 
 
 def lookahead_from_arg(arg: str) -> LookaheadConfig:
-    """'tuned' (from `pipeline tune`), 'tuned_r1' (`overnight retune`), 'default', or JSON overrides."""
+    """'tuned' (`pipeline tune`), 'tuned_r1' (`overnight retune`), 'tuned_open' / 'tuned_open2'
+    (`overnight opening --round 1/2`), 'default', or JSON overrides."""
     if arg in TUNED:
         la = tuned_lookahead(arg)
         if la is None:
@@ -321,13 +347,21 @@ def tune_lookahead(checkpoint: str, games: int = 16_384, seed: int = EVAL_SEED,
     variant is the base itself. A row's ``overrides`` are the full settings played,
     ``change`` only what it changed. Variants in DIAGNOSTIC are measured but never
     chosen. Results are saved to ``path`` after every variant and reused on a rerun
-    with the same checkpoint, games and seed, so an interrupted run resumes where it stopped.
+    with the same checkpoint, games and seed, so an interrupted run resumes where it stopped;
+    settings already measured on the same games by another tuning run are reused too.
     """
     base = base or {}
     top = _top3()
     prev = _load(path) or {}
-    same = (prev.get("checkpoint"), prev.get("requested_games"), prev.get("seed")) == (checkpoint, games, seed)
+    run_id = (checkpoint, games, seed)
+    same = (prev.get("checkpoint"), prev.get("requested_games"), prev.get("seed")) == run_id
     done = {v["key"]: v for v in prev.get("variants", [])} if same else {}
+    measured: dict[str, dict] = {}
+    for f in [path, *TUNED.values()]:
+        t = _load(f) or {}
+        if (t.get("checkpoint"), t.get("requested_games"), t.get("seed")) == run_id:
+            for v in t.get("variants", []):
+                measured.setdefault(json.dumps(v["overrides"], sort_keys=True), v)
     out = {"checkpoint": checkpoint, "requested_games": games, "seed": seed, "table": top, "base": base,
            "variants": [], "chosen": None}
     net = None
@@ -336,9 +370,12 @@ def tune_lookahead(checkpoint: str, games: int = 16_384, seed: int = EVAL_SEED,
         nonlocal net
         overrides = {**base, **change}
         old = done.get(key)
-        if old and old["overrides"] == overrides:
+        if not (old and old["overrides"] == overrides):
+            old = next((r for r in out["variants"] if r["overrides"] == overrides), None) \
+                or measured.get(json.dumps(overrides, sort_keys=True))
+        if old:
             print(f"{label:52s} reused: {100 * old['win_rate']:.2f}%")
-            old = {**old, "label": label}
+            old = {**old, "key": key, "label": label, "change": change, "diagnostic": key in DIAGNOSTIC}
             out["variants"].append(old)
             return old
         net = net or load_policy(checkpoint, DEVICE)
@@ -715,13 +752,18 @@ def export() -> dict:
     if las:
         games += sum(v["games"] for v in las["variants"])
         summary["lookahead_variants"] = las
-    # Look-ahead tuning on the phase-2b network, then again on round 1's (`overnight retune`).
-    for name, path in (("lookahead_tuning", RESULTS / "lookahead_tuning.json"),
-                       ("lookahead_retuning", RESULTS / "lookahead_tuning_r1.json")):
+    # Look-ahead tuning on the phase-2b network, then again on round 1's (`overnight retune`), then its
+    # opening placements (`overnight opening`, two rounds). A row reused from an earlier file was played once.
+    counted: set[tuple] = set()
+    for name, path in (("lookahead_tuning", TUNING), ("lookahead_retuning", RETUNING),
+                       ("lookahead_opening", OPENING), ("lookahead_opening2", OPENING2)):
         tun = _load(path)
         if not tun:
             continue
-        games += sum(v["games"] for v in tun["variants"])
+        for v in tun["variants"]:
+            row = (tun["checkpoint"], tun["seed"], v["games"], json.dumps(v["overrides"], sort_keys=True))
+            games += 0 if row in counted else v["games"]
+            counted.add(row)
         summary[name] = {
             "checkpoint": tun["checkpoint"], "table": tun["table"], "seed": tun["seed"], "chosen": tun["chosen"],
             "base": tun.get("base", {}),
@@ -811,7 +853,7 @@ def main() -> None:
     ap.add_argument("--spec", default="configs/improvements.yaml", help="improvements: the steps to measure")
     ap.add_argument("--seed", type=int, help="evaluation seed (default: 10,000,000)")
     ap.add_argument("--lookahead", nargs="?", const="{}", default=None, metavar="JSON",
-                    help="play the agent with look-ahead ('tuned', 'tuned_r1', or JSON overrides of "
+                    help="play the agent with look-ahead ('tuned', 'tuned_r1', 'tuned_open', 'tuned_open2', or JSON overrides of "
                          "LookaheadConfig)")
     args = ap.parse_args()
     la = lookahead_from_arg(args.lookahead) if args.lookahead is not None else None

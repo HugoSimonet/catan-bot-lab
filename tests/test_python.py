@@ -179,6 +179,7 @@ def test_league_lineups_and_stats():
     {"opponent": "balanced,ows"},
     {"opponent": "actual"},
     {"setup_k": 4, "setup_sims": 1, "past_setup": True},
+    {"setup_k": 8, "setup_min_prior": 0.0, "setup_sims": 2, "setup_turns": 3},
 ])
 def test_lookahead_plays_legal_moves(options):
     from catanbot.lookahead import Lookahead, LookaheadConfig
@@ -202,6 +203,30 @@ def test_lookahead_plays_legal_moves(options):
         assert (la.last_cands[~la.last_searched] == -1).all()
         step = env.step(actions)
     assert la.searched > 0
+
+
+def test_lookahead_splits_big_searches(monkeypatch):
+    from catanbot import lookahead
+    from catanbot.lookahead import Lookahead, LookaheadConfig
+    from catanbot.model import GraphPolicyNet
+
+    torch.manual_seed(0)
+    net = GraphPolicyNet(hidden=64, blocks=1, ent=16, rounds=1).eval()
+    n = 6
+    env = CatanVecEnv(["balanced"], [[policy_code(0), 0, 0, 0]] * n, seed=11)
+    cfg = LookaheadConfig(k=3, sims=2, setup_k=5, setup_min_prior=0.0, setup_sims=3)
+    # Room for one game's search at a time (3 x 2 futures; the placements' 5 x 3 don't fit at all):
+    # every searched game gets its own call.
+    monkeypatch.setattr(lookahead, "MAX_ROLLOUTS", 6)
+    la = Lookahead(net, cfg, "cpu", seed=1)
+    step = env.reset()
+    for _ in range(10):
+        with torch.no_grad():
+            logits, _ = net(torch.from_numpy(step.obs), torch.from_numpy(step.mask))
+        actions = la.choose(env._env, np.arange(n), logits, step.obs)
+        assert step.mask[np.arange(n), actions].all()
+        step = env.step(actions)
+    assert la.searched > n and la.calls == la.searched
 
 
 def test_distill_generates_and_trains(tmp_path):
@@ -281,6 +306,33 @@ def test_tune_combines_only_different_settings(tmp_path, monkeypatch):
     n = len(calls)
     pipeline.tune_lookahead("ckpt", 64, variants=variants, base={"turns": 2}, path=tmp_path / "t.json")
     assert len(calls) == n
+
+
+def test_tune_reuses_settings_measured_by_any_tuning_run(tmp_path, monkeypatch):
+    from catanbot import pipeline
+
+    calls = []
+    rates = {(None, None): 0.44, (12, None): 0.45, (None, 64): 0.46, (12, 64): 0.455}
+    monkeypatch.setattr(pipeline, "load_policy", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline, "evaluate", _fake_evaluate(calls, lambda c: rates[(c.setup_k, c.setup_sims)]))
+    base = {"turns": 2, "margin": 0.02}
+    earlier = tmp_path / "r1.json"
+    earlier.write_text(json.dumps({"checkpoint": "ckpt", "requested_games": 64, "seed": 1, "variants": [
+        {"key": "margin", "label": "margin", "overrides": base, "change": {"margin": 0.02}, "win_rate": 0.44}]}))
+    monkeypatch.setattr(pipeline, "TUNED", {"tuned_r1": earlier, "tuned_open": tmp_path / "open.json"})
+    variants = [("base", "base", {}), ("wide", "wide", {"setup_k": 12}), ("sims", "sims", {"setup_sims": 64}),
+                ("both", "both", {"setup_k": 12, "setup_sims": 64})]
+    out = pipeline.tune_lookahead("ckpt", 64, seed=1, variants=variants, base=base, path=tmp_path / "open.json")
+    # The base was measured by the earlier run; "combined" (wide + sims) is the same as "both".
+    assert [c.setup_k for c in calls] == [12, None, 12] and [c.setup_sims for c in calls] == [None, 64, 64]
+    assert out["variants"][0]["key"] == "base" and out["variants"][0]["change"] == {}
+    combined = out["variants"][-1]
+    assert combined["key"] == "combined" and combined["win_rate"] == 0.455
+    assert out["chosen"]["key"] == "sims"
+    # Other games or seeds are never reused.
+    calls.clear()
+    pipeline.tune_lookahead("ckpt", 64, seed=2, variants=variants[:1], base=base, path=tmp_path / "other.json")
+    assert len(calls) == 1
 
 
 def test_improvements_resolves_lookahead_settings(tmp_path, monkeypatch):

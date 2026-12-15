@@ -58,6 +58,18 @@ steps:
     label: Learned + look-ahead, re-tuned
     checkpoint: runs/distill_r1/checkpoints/latest.pt
     lookahead: tuned_r1
+  # `lookahead: tuned_open` = the opening-placement settings `overnight opening` chose on top of those
+  # (results/lookahead_tuning_opening.json). Reused for free if it kept the current settings.
+  - key: distill_r1_opening
+    label: "+ openings 4 turns ahead"
+    checkpoint: runs/distill_r1/checkpoints/latest.pt
+    lookahead: tuned_open
+  # `lookahead: tuned_open2` = the second opening night (results/lookahead_tuning_opening2.json), from four turns
+  # ahead. Reused for free if it kept four turns.
+  - key: distill_r1_opening2
+    label: "+ 64 futures per opening spot"
+    checkpoint: runs/distill_r1/checkpoints/latest.pt
+    lookahead: tuned_open2
   # Ablation: round 1's games with soft targets (distill --tau 0.1). The value head learns the same, but the
   # network stays as decisive as phase 2b, so the look-ahead searches as many decisions as before (round 1's
   # network made it search twice as many). Same gain with look-ahead => the better value head is the cause.

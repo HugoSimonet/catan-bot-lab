@@ -179,6 +179,9 @@ export interface Summary {
   lookahead_tuning?: LookaheadTuning;
   /** Re-tuning it again on round 1's network, starting from the settings chosen above. */
   lookahead_retuning?: LookaheadTuning;
+  /** Tuning its opening settlement placements, from the settings above, then from round one's choice. */
+  lookahead_opening?: LookaheadTuning;
+  lookahead_opening2?: LookaheadTuning;
   /** Learning from the look-ahead (expert iteration), one entry per trained network. */
   distill?: DistillRun[];
   style?: { metrics: { key: string; label: string; format?: "pct" | "num" }[]; rows: StyleRow[] };
@@ -214,6 +217,11 @@ export interface LookaheadStats {
   min_prior: number;
   /** Rounds of opponents' turns played before scoring (1 = the agent's next turn). */
   turns: number;
+  /** Opening settlements only (null = the settings above): shortlist, futures per move, turns ahead. */
+  setup_k?: number | null;
+  setup_sims?: number | null;
+  setup_min_prior?: number | null;
+  setup_turns?: number | null;
   decisions: number;
   searched: number;
   changed: number;

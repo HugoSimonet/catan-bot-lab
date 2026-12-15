@@ -18,7 +18,7 @@ early on, and after that only for winning.
 | **Strategies** | Ore-Wheat-Sheep, Road Builder, Dev-Card Rush, Port Master and Balanced, as one parameterised heuristic bot |
 | **Simulation** | Seat rotation + common random numbers + Wilson confidence intervals; **2,000,000-game** headline tournament |
 | **Learning** | PPO with action masking and a graph network over the board, per-seat GAE, curriculum then league with prioritised fictitious self-play, then focused second phases and fine-tuning on its own look-ahead's games (PyTorch, one GTX 1660 Ti) |
-| **Look-ahead** | Decision-time search: each plausible move is played two turns ahead in imagined futures (hidden cards re-dealt, dice re-seeded) and scored by the agent's value network; simulated in Rust |
+| **Look-ahead** | Decision-time search: each plausible move is played two turns ahead in imagined futures (hidden cards re-dealt, dice re-seeded) and scored by the agent's value network, with a bigger search for the opening settlements; simulated in Rust |
 | **Website** | Static Next.js site with an interactive replay viewer, deployed on Vercel ([live](https://catan-bot-lab.vercel.app), source in `web/`) |
 
 ## Results
@@ -75,13 +75,15 @@ the three strongest tuned strategies, all seats rotated, on seeds no setting was
 | Learned from its look-ahead | 32.5% | 32.0–32.9% |
 | Learned from its look-ahead + look-ahead | 43.1% | 42.6–43.5% |
 | A second round of learning + look-ahead | 41.7% | 41.2–42.1% |
-| **Learned from its look-ahead + look-ahead re-tuned for it** | **45.1%** | 44.6–45.6% |
+| Learned from its look-ahead + look-ahead re-tuned for it | 45.1% | 44.6–45.6% |
+| + opening settlements scored four turns ahead | 45.6% | 45.1–46.1% |
+| **+ 64 imagined futures per opening spot** | **45.9%** | 45.5–46.4% |
 | *Balanced in the agent's seat* | *28.9%* | *28.5–29.4%* |
 
 **It beats the best strategy at every table.** In the final agent's games against the top three, the bots win
-20.7% (Balanced), 19.5% (Ore-Wheat-Sheep) and 14.7% (Road Builder). The tuned Balanced bot, put in the agent's
+20.3% (Balanced), 19.2% (Ore-Wheat-Sheep) and 14.6% (Road Builder). The tuned Balanced bot, put in the agent's
 seat against the same opponents, wins 28.9%. Across all ten tables of three strategies, the final agent averages
-46.4% against 34.7% for Balanced in its seat (the first agent averaged 26.0%), and it is ahead at all ten tables
+47.8% against 34.7% for Balanced in its seat (the first agent averaged 26.0%), and it is ahead at all ten tables
 with non-overlapping confidence intervals.
 
 **What made the difference** ([full story](https://catan-bot-lab.vercel.app/improving/)):
@@ -109,17 +111,22 @@ with non-overlapping confidence intervals.
   about 1.5 points of winning chance) halves the overrides and adds 2.0 points (43.1% to 45.1%). Three turns ahead
   and a shorter shortlist did not help. A ceiling test that gave the look-ahead the real opponents as stand-ins,
   which a player can't know, gained only 0.6 points, so guessing opponents' styles isn't worth building.
+- **The opening.** The look-ahead disagreed with the network most on the two opening settlements: two decisions a
+  game, so they can afford a bigger search. Scoring each spot four turns after placing it instead of two, then
+  with 64 imagined futures instead of 16, adds 0.9 points (45.1% to 45.9%) for 24% more time per game. Six or
+  eight turns did no better, and a wider shortlist of spots lost: the best of twelve noisy scores is often just
+  the luckiest.
 
 **What it learned.** Nobody showed it a strategy. It settled on a hybrid of Ore-Wheat-Sheep and Dev-Card Rush:
 
 - it opens heavier on ore and wheat than Balanced (49% of opening production vs 40%);
 - it buys 7.0 dev cards a game (Dev-Card Rush 7.8, Balanced 1.7);
-- it holds Largest Army at the end of 56% of its games;
+- it holds Largest Army at the end of 57% of its games;
 - it builds its first city around turn 30, twelve turns before Balanced;
-- it mostly ignores Longest Road (11% of games vs 29% for Balanced).
+- it mostly ignores Longest Road (12% of games vs 29% for Balanced).
 
-In the games it wins, its 10 points come on average from cities (5.1 VP), hidden VP cards (1.7), Largest Army
-(1.5) and settlements (1.3).
+In the games it wins, its 10 points come on average from cities (5.0 VP), hidden VP cards (1.7), Largest Army
+(1.5) and settlements (1.4).
 <!-- RESULTS:END -->
 
 Full charts: the [website](https://catan-bot-lab.vercel.app/results/) and the notebooks in [`notebooks/`](notebooks/).
@@ -164,9 +171,9 @@ see, so the search never peeks at real hidden cards or future dice, and every ca
 The agent finishes its turn with its own policy, the opponents are played by the Balanced bot as a stand-in,
 and the agent's value network scores the position after two rounds of opponents' turns (re-tuned for the
 phase-2b network; the first version stopped at the agent's next turn), and it replaces the network's move only
-when another one scores clearly better (re-tuned for the final network). A first version that scored moves at the
-agent's very next decision gained almost nothing; playing every candidate to the same point is what made it
-work.
+when another one scores clearly better (re-tuned for the final network). The opening settlements get a bigger
+search: four turns ahead, in 64 imagined futures. A first version that scored moves at the agent's very next
+decision gained almost nothing; playing every candidate to the same point is what made it work.
 
 ## Reproduce
 
@@ -194,14 +201,16 @@ python -m catanbot.pipeline sweeps
 python -m catanbot.train --config configs/main.yaml
 python -m catanbot.train --config configs/phase2.yaml
 python -m catanbot.train --config configs/phase2b.yaml
-# Re-tune the look-ahead (~4 h), learn from it (~7 h), re-tune it for the new network (~6 h),
-# measuring each step on fresh seeds; logs in logs/
+# Re-tune the look-ahead (~4 h), learn from it (~7 h), re-tune it for the new network (~6 h), then tune its
+# opening placements (two rounds, ~6 h each), measuring each step on fresh seeds; logs in logs/
 python -m catanbot.overnight tune
 python -m catanbot.overnight distill --round 1
 python -m catanbot.overnight retune
+python -m catanbot.overnight opening
+python -m catanbot.overnight opening --round 2
 python -m catanbot.pipeline improvements        # every step in configs/improvements.yaml (reuses results)
-# Final agent: ten tables, play style, replays and the website data (~3 h)
-python -m catanbot.overnight final --lookahead tuned_r1
+# Final agent: ten tables, play style, replays and the website data (~3.5 h)
+python -m catanbot.overnight final --lookahead tuned_open2
 
 # Website data + site
 python -m catanbot.pipeline export

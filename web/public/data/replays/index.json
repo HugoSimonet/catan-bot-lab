@@ -1,7 +1,7 @@
 [
  {
   "id": "ai-win-1",
-  "title": "Learned agent wins (74 turns)",
+  "title": "Learned agent wins (70 turns)",
   "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
   "players": [
    "ows",
@@ -10,12 +10,12 @@
    "balanced"
   ],
   "winner": 2,
-  "turns": 74,
+  "turns": 70,
   "featured": true
  },
  {
   "id": "ai-win-2",
-  "title": "Learned agent wins (74 turns)",
+  "title": "Learned agent wins (70 turns)",
   "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
   "players": [
    "ows",
@@ -24,26 +24,26 @@
    "balanced"
   ],
   "winner": 2,
-  "turns": 74,
+  "turns": 70,
   "featured": false
  },
  {
   "id": "ai-win-3",
-  "title": "Learned agent wins (75 turns)",
+  "title": "Learned agent wins (70 turns)",
   "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
   "players": [
-   "balanced",
    "ows",
    "road_builder",
-   "learned"
+   "learned",
+   "balanced"
   ],
-  "winner": 3,
-  "turns": 75,
+  "winner": 2,
+  "turns": 70,
   "featured": false
  },
  {
   "id": "ai-loss-4",
-  "title": "Ore-Wheat-Sheep beats the learned agent (74 turns)",
+  "title": "Balanced beats the learned agent (77 turns)",
   "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
   "players": [
    "learned",
@@ -51,8 +51,8 @@
    "ows",
    "road_builder"
   ],
-  "winner": 2,
-  "turns": 74,
+  "winner": 1,
+  "turns": 77,
   "featured": false
  },
  {

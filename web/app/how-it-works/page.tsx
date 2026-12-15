@@ -128,7 +128,8 @@ export default function HowItWorks() {
         to the strategy bots it was losing to. On top of the trained network, a look-ahead plays each plausible move
         forward in imagined continuations before choosing. Hidden cards are re-dealt and the dice re-seeded, so
         nothing is peeked at. The agent finishes its turn with its own policy, stand-in bots play the opponents, and
-        its value network scores the position two turns later. The look-ahead replaces the network&apos;s move only
+        its value network scores the position two turns later (four turns later, over 64 imagined futures per spot,
+        when it chooses its opening settlements). The look-ahead replaces the network&apos;s move only
         when another one scores clearly better. Finally, the network was fine-tuned on 200,000 games played with
         the look-ahead, which taught it to put the moves the look-ahead favours on its shortlist. The search runs in Rust (
         <code>crates/catan-core/src/search.rs</code>); only the agent&apos;s own decisions and the final scoring go

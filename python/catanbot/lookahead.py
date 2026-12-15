@@ -31,6 +31,10 @@ from catanbot import layout
 PHASES = ("SetupSettlement", "SetupRoad", "PreRoll", "Discard", "MoveRobber", "Steal", "Main",
           "RoadBuilding", "GameOver")
 _PHASE_OFFSET = layout()["global"][0] + 6
+#: Most imagined continuations in flight at once (each ending position takes ~7 KB). A bigger search,
+#: such as wide opening placements in 512 games at the same moment, is run in chunks. Every setting
+#: tuned so far (512 games x 6 moves x 16 futures) stays within one call.
+MAX_ROLLOUTS = 65_536
 
 
 @dataclass
@@ -57,19 +61,25 @@ class LookaheadConfig:
     horizon: str = "turn"
     max_own: int = 40           # turn horizon: cap on the agent's own moves per turn
     turns: int = 1              # turn horizon: score after the opponents have moved this many times
-    #: Opening placements (settlements and roads before the first roll): their own shortlist
-    #: size and number of futures (None = same as k / sims), and whether to play them through
-    #: to the end of the placement phase before scoring.
+    #: Opening settlements (placed before the first roll): their own shortlist size, shortlist
+    #: cutoff, number of futures and horizon (None = same as k / min_prior / sims / turns), and
+    #: whether to play them through to the end of the placement phase before scoring. The roads
+    #: placed with them use the normal settings: the look-ahead seldom changes those (about 2% of
+    #: them, against a third of the settlements), at the same cost. (Round two's "setup" tuning
+    #: variant applied these settings to the roads as well.)
     setup_k: int | None = None
     setup_sims: int | None = None
     past_setup: bool = False
+    setup_min_prior: float | None = None
+    setup_turns: int | None = None
 
     def label(self) -> str:
         return f"k{self.k}_s{self.sims}_t{self.threshold:g}_m{self.margin:g}"
 
     @property
     def setup_special(self) -> bool:
-        return self.setup_k is not None or self.setup_sims is not None or self.past_setup
+        return (self.past_setup or self.setup_k is not None or self.setup_sims is not None
+                or self.setup_min_prior is not None or self.setup_turns is not None)
 
 
 @torch.no_grad()
@@ -129,38 +139,58 @@ class Lookahead:
         if c.phases is not None:
             eligible &= np.isin(phase, [PHASES.index(x) for x in c.phases])
         if c.setup_special:
-            setup = np.isin(phase, [PHASES.index("SetupSettlement"), PHASES.index("SetupRoad")])
-            groups = [(eligible & ~setup, c.k, c.sims, False),
-                      (eligible & setup, c.setup_k or c.k, c.setup_sims or c.sims, c.past_setup)]
+            setup = phase == PHASES.index("SetupSettlement")
+            groups = [(eligible & ~setup, c.k, c.sims, False, c.min_prior, c.turns),
+                      (eligible & setup, c.setup_k or c.k, c.setup_sims or c.sims, c.past_setup,
+                       c.min_prior if c.setup_min_prior is None else c.setup_min_prior, c.setup_turns or c.turns)]
         else:
-            groups = [(eligible, c.k, c.sims, False)]
-        for rows, k, sims, past_setup in groups:
+            groups = [(eligible, c.k, c.sims, False, c.min_prior, c.turns)]
+        for rows, k, sims, past_setup, min_prior, turns in groups:
             self._search(raw_env, env_idx, np.nonzero(rows)[0], top_p[:, :k], top_a[:, :k], sims,
-                         past_setup, actions)
+                         past_setup, min_prior, turns, actions)
         return actions
 
     def _search(self, raw_env, env_idx: np.ndarray, sel: np.ndarray, top_p: np.ndarray, top_a: np.ndarray,
-                sims: int, past_setup: bool, actions: np.ndarray) -> None:
+                sims: int, past_setup: bool, min_prior: float, turns: int, actions: np.ndarray) -> None:
         """Search rows ``sel`` (with at least two plausible candidates) and update ``actions``."""
         c = self.cfg
         k = top_a.shape[1]
         if len(sel) == 0:
             return
-        cands = np.where(top_p[sel] >= c.min_prior, top_a[sel], -1)
+        # A move the mask rules out has probability 0 and never makes the shortlist.
+        cands = np.where((top_p[sel] >= min_prior) & (top_p[sel] > 0), top_a[sel], -1)
         cands[:, 0] = top_a[sel, 0]
         # Candidates are contiguous from the left (top-k is sorted by probability).
         many = (cands >= 0).sum(1) >= 2
         sel, cands = sel[many], cands[many]
         if len(sel) == 0:
             return
+        per = max(1, MAX_ROLLOUTS // (k * sims))
+        q = np.concatenate([self._values(raw_env, env_idx[sel[i:i + per]], cands[i:i + per], sims,
+                                         past_setup, turns) for i in range(0, len(sel), per)])
+        best = q.argmax(1)
+        gain = q[np.arange(len(sel)), best] - q[:, 0]
+        switch = (best != 0) & (gain > c.margin)
+        actions[sel] = np.where(switch, cands[np.arange(len(sel)), best], cands[:, 0])
+        self.searched += len(sel)
+        self.changed += int(switch.sum())
+        self.last_searched[sel] = True
+        self.last_cands[sel, :k] = cands
+        self.last_q[sel, :k] = np.where(np.isfinite(q), q, np.nan)
+
+    def _values(self, raw_env, envs: np.ndarray, cands: np.ndarray, sims: int, past_setup: bool,
+                turns: int) -> np.ndarray:
+        """Average score of each candidate (``-inf`` for empty slots): ``[len(envs), k]``."""
+        c = self.cfg
+        k = cands.shape[1]
         self.calls += 1
         policy_opponents = c.opponent == "policy"
         actual = c.opponent == "actual"
         stand_in = "balanced" if policy_opponents or actual else c.opponent
-        args = (env_idx[sel].tolist(), cands.reshape(-1).tolist(), k, sims, stand_in)
+        args = (envs.tolist(), cands.reshape(-1).tolist(), k, sims, stand_in)
         seed = self.seed * 1_000_003 + self.calls
         if c.horizon == "turn":
-            run = raw_env.rollouts(*args, seed=seed, win=c.win, loss=c.loss, max_own=c.max_own, turns=c.turns,
+            run = raw_env.rollouts(*args, seed=seed, win=c.win, loss=c.loss, max_own=c.max_own, turns=turns,
                                    past_setup=past_setup, policy_opponents=policy_opponents,
                                    actual_opponents=actual)
             # The agent (and with opponent="policy", everyone) plays on with the policy.
@@ -172,7 +202,7 @@ class Lookahead:
                 run.step(ids.tolist(), acts.tolist())
             obs, mask, slot, term, count = run.leaves()
         elif c.horizon == "decision":
-            if policy_opponents or actual or c.turns != 1 or past_setup:
+            if policy_opponents or actual or turns != 1 or past_setup:
                 raise ValueError("the decision horizon supports none of: opponent='policy'/'actual', turns, "
                                  "past_setup")
             obs, mask, slot, term, count = raw_env.search(*args, seed=seed, win=c.win, loss=c.loss)
@@ -182,16 +212,7 @@ class Lookahead:
         if len(slot):
             v = values_of(self.net, obs, mask, self.device, c.leaf_batch)
             np.add.at(total, slot, v)
-        q = np.where(count > 0, total / np.maximum(count, 1), -np.inf).reshape(len(sel), k)
-        best = q.argmax(1)
-        gain = q[np.arange(len(sel)), best] - q[:, 0]
-        switch = (best != 0) & (gain > c.margin)
-        actions[sel] = np.where(switch, cands[np.arange(len(sel)), best], cands[:, 0])
-        self.searched += len(sel)
-        self.changed += int(switch.sum())
-        self.last_searched[sel] = True
-        self.last_cands[sel, :k] = cands
-        self.last_q[sel, :k] = np.where(np.isfinite(q), q, np.nan)
+        return np.where(count > 0, total / np.maximum(count, 1), -np.inf).reshape(len(envs), k)
 
     def stats(self) -> dict:
         return {"decisions": self.decisions, "searched": self.searched, "changed": self.changed,

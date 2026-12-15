@@ -1,0 +1,199 @@
+{
+ "checkpoint": "runs/distill_r1/checkpoints/latest.pt",
+ "requested_games": 16384,
+ "seed": 10000000,
+ "table": [
+  "balanced",
+  "ows",
+  "road_builder"
+ ],
+ "base": {
+  "turns": 2,
+  "margin": 0.02
+ },
+ "variants": [
+  {
+   "key": "base",
+   "label": "Current settings",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.02
+   },
+   "change": {},
+   "games": 16384,
+   "win_rate": 0.445068359375,
+   "ci_low": 0.43747221294047317,
+   "ci_high": 0.4526902597063213,
+   "seconds": 3378.2946968078613,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.02,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "decisions": 1105408,
+    "searched": 708744,
+    "changed": 157028,
+    "searched_frac": 0.6411605488652153,
+    "changed_frac": 0.14205433649837887
+   },
+   "diagnostic": false
+  },
+  {
+   "key": "open_wide",
+   "label": "Openings: compare the network's top 12 spots",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.02,
+    "setup_k": 12,
+    "setup_min_prior": 0.0
+   },
+   "change": {
+    "setup_k": 12,
+    "setup_min_prior": 0.0
+   },
+   "games": 16384,
+   "win_rate": 0.4351806640625,
+   "ci_low": 0.42760509229809374,
+   "ci_high": 0.4427866254251237,
+   "seconds": 3891.204001188278,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.02,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": 12,
+    "setup_sims": null,
+    "past_setup": false,
+    "setup_min_prior": 0.0,
+    "setup_turns": null,
+    "decisions": 1065472,
+    "searched": 700658,
+    "changed": 156910,
+    "searched_frac": 0.6576033907976934,
+    "changed_frac": 0.14726806523306102
+   },
+   "diagnostic": false
+  },
+  {
+   "key": "open_wide_sims",
+   "label": "Openings: top 12 spots, 64 futures each",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.02,
+    "setup_k": 12,
+    "setup_min_prior": 0.0,
+    "setup_sims": 64
+   },
+   "change": {
+    "setup_k": 12,
+    "setup_min_prior": 0.0,
+    "setup_sims": 64
+   },
+   "games": 16384,
+   "win_rate": 0.43994140625,
+   "ci_low": 0.43235554633690176,
+   "ci_high": 0.4475554237569268,
+   "seconds": 5719.363395214081,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.02,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": 12,
+    "setup_sims": 64,
+    "past_setup": false,
+    "setup_min_prior": 0.0,
+    "setup_turns": null,
+    "decisions": 1088000,
+    "searched": 715028,
+    "changed": 159996,
+    "searched_frac": 0.6571948529411765,
+    "changed_frac": 0.14705514705882353
+   },
+   "diagnostic": false
+  },
+  {
+   "key": "open_deep",
+   "label": "Openings: four turns ahead",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.02,
+    "setup_turns": 4
+   },
+   "change": {
+    "setup_turns": 4
+   },
+   "games": 16384,
+   "win_rate": 0.4591064453125,
+   "ci_low": 0.45148631968558495,
+   "ci_high": 0.46674574328480645,
+   "seconds": 3530.6086750030518,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.02,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 1059840,
+    "searched": 678283,
+    "changed": 152277,
+    "searched_frac": 0.6399862243357488,
+    "changed_frac": 0.14367923460144927
+   },
+   "diagnostic": false
+  }
+ ],
+ "chosen": {
+  "key": "open_deep",
+  "label": "Openings: four turns ahead",
+  "overrides": {
+   "turns": 2,
+   "margin": 0.02,
+   "setup_turns": 4
+  },
+  "win_rate": 0.4591064453125
+ }
+}

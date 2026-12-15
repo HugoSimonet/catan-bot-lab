@@ -9,6 +9,8 @@ an interruption resumes where it stopped.
     python -m catanbot.overnight distill --round 2   # again, from round 1's network, on both rounds' games
     python -m catanbot.overnight final               # full evaluation of the final agent + website data (~3 h)
     python -m catanbot.overnight retune              # re-tune the look-ahead for the published network (~6-9 h)
+    python -m catanbot.overnight opening             # tune the look-ahead's opening placements (~7-9 h)
+    python -m catanbot.overnight opening --round 2   # again, from four turns ahead (~7 h)
 
 Every run ends by measuring the new steps of ``configs/improvements.yaml`` on
 the fresh evaluation games (``pipeline improvements``).
@@ -105,6 +107,15 @@ def retune(games: int) -> None:
     pipeline.improvements()
 
 
+def opening(games: int, round_: int = 1) -> None:
+    _stage(f"tune the look-ahead's opening placements for {FINAL}, round {round_} ({games:,} games per variant)")
+    variants, base, path = {1: (pipeline.OPENING_VARIANTS, pipeline.OPENING_BASE, pipeline.OPENING),
+                            2: (pipeline.OPENING2_VARIANTS, pipeline.OPENING2_BASE, pipeline.OPENING2)}[round_]
+    pipeline.tune_lookahead(FINAL, games, variants=variants, base=base, path=path)
+    _stage("measure on the fresh evaluation games")
+    pipeline.improvements()
+
+
 def final(checkpoint: str, games: int, lookahead: str = "tuned") -> None:
     la = pipeline.lookahead_from_arg(lookahead)
     _stage(f"evaluate {checkpoint} with the {lookahead} look-ahead {la} on all ten tables")
@@ -128,17 +139,21 @@ def main() -> None:
     f = sub.add_parser("final")
     f.add_argument("--checkpoint", default=FINAL)
     f.add_argument("--games", type=int, default=40_000)
-    f.add_argument("--lookahead", default="tuned", help="look-ahead settings: tuned, tuned_r1 or JSON")
-    r = sub.add_parser("retune")
-    r.add_argument("--games", type=int, default=16_384)
+    f.add_argument("--lookahead", default="tuned", help="look-ahead settings: tuned, tuned_r1, tuned_open, tuned_open2 or JSON")
+    for name in ("retune", "opening"):
+        sub.add_parser(name).add_argument("--games", type=int, default=16_384)
+    sub.choices["opening"].add_argument("--round", type=int, default=1, choices=(1, 2))
     args = ap.parse_args()
-    _log_to(f"overnight_{args.cmd}" + (f"_r{args.round}" if args.cmd == "distill" else ""))
+    _log_to(f"overnight_{args.cmd}" + (f"_r{args.round}" if args.cmd == "distill" or getattr(args, "round", 1) > 1
+                                       else ""))
     t0 = time.time()
     try:
         if args.cmd == "tune":
             tune(args.games)
         elif args.cmd == "retune":
             retune(args.games)
+        elif args.cmd == "opening":
+            opening(args.games, args.round)
         elif args.cmd == "final":
             final(args.checkpoint, args.games, args.lookahead)
         else:

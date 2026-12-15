@@ -20,7 +20,15 @@ export function mainSteps() {
 }
 
 /** Look-ahead settings that decide which moves are played (the rest are statistics). */
-const LA_SETTINGS = ["k", "sims", "threshold", "min_prior", "margin", "opponent", "horizon", "turns"] as const;
+const LA_SETTINGS = [
+  "k", "sims", "threshold", "min_prior", "margin", "opponent", "horizon", "turns",
+  "setup_k", "setup_sims", "setup_min_prior", "setup_turns", "past_setup",
+] as const;
+
+/** Values of settings that older results don't record. */
+const LA_DEFAULTS: Partial<Record<(typeof LA_SETTINGS)[number], unknown>> = { turns: 1, past_setup: false };
+
+const laSetting = (la: Record<string, unknown>, k: (typeof LA_SETTINGS)[number]) => la[k] ?? LA_DEFAULTS[k] ?? null;
 
 /** The published agent's step: same network and look-ahead settings as the final evaluation, else the best. */
 export function finalStep() {
@@ -29,7 +37,7 @@ export function finalStep() {
   const sameLookahead = (la: Record<string, unknown> | undefined) =>
     ev?.lookahead
       ? la?.searched_frac != null &&
-        LA_SETTINGS.every((k) => (la[k] ?? (k === "turns" ? 1 : undefined)) === (ev.lookahead as Record<string, unknown>)[k])
+        LA_SETTINGS.every((k) => laSetting(la, k) === laSetting(ev.lookahead as Record<string, unknown>, k))
       : la?.searched_frac == null;
   const played = ev?.checkpoint
     ? steps.find((st) => st.checkpoint === ev.checkpoint && sameLookahead(st.lookahead as Record<string, unknown>))

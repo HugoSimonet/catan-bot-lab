@@ -1,0 +1,199 @@
+{
+ "checkpoint": "runs/distill_r1/checkpoints/latest.pt",
+ "requested_games": 16384,
+ "seed": 10000000,
+ "table": [
+  "balanced",
+  "ows",
+  "road_builder"
+ ],
+ "base": {
+  "turns": 2,
+  "margin": 0.02,
+  "setup_turns": 4
+ },
+ "variants": [
+  {
+   "key": "base",
+   "label": "Openings four turns ahead",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.02,
+    "setup_turns": 4
+   },
+   "change": {},
+   "games": 16384,
+   "win_rate": 0.4591064453125,
+   "ci_low": 0.45148631968558495,
+   "ci_high": 0.46674574328480645,
+   "seconds": 3530.6086750030518,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.02,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 1059840,
+    "searched": 678283,
+    "changed": 152277,
+    "searched_frac": 0.6399862243357488,
+    "changed_frac": 0.14367923460144927
+   },
+   "diagnostic": false
+  },
+  {
+   "key": "open_deep6",
+   "label": "Openings: six turns ahead",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.02,
+    "setup_turns": 6
+   },
+   "change": {
+    "setup_turns": 6
+   },
+   "games": 16384,
+   "win_rate": 0.46124267578125,
+   "ci_low": 0.4536194365324368,
+   "ci_high": 0.46888408583502367,
+   "seconds": 3730.8716599941254,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.02,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "setup_min_prior": null,
+    "setup_turns": 6,
+    "decisions": 1068544,
+    "searched": 683270,
+    "changed": 153068,
+    "searched_frac": 0.6394402102299952,
+    "changed_frac": 0.14324913152850982
+   },
+   "diagnostic": false
+  },
+  {
+   "key": "open_deep8",
+   "label": "Openings: eight turns ahead",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.02,
+    "setup_turns": 8
+   },
+   "change": {
+    "setup_turns": 8
+   },
+   "games": 16384,
+   "win_rate": 0.45843505859375,
+   "ci_low": 0.4508159406725445,
+   "ci_high": 0.46607366363019664,
+   "seconds": 3949.4569475650787,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.02,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": null,
+    "past_setup": false,
+    "setup_min_prior": null,
+    "setup_turns": 8,
+    "decisions": 1082880,
+    "searched": 692707,
+    "changed": 156145,
+    "searched_frac": 0.6396895316193854,
+    "changed_frac": 0.14419418587470448
+   },
+   "diagnostic": false
+  },
+  {
+   "key": "open_sims",
+   "label": "Openings: 64 imagined futures per spot",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.02,
+    "setup_turns": 4,
+    "setup_sims": 64
+   },
+   "change": {
+    "setup_sims": 64
+   },
+   "games": 16384,
+   "win_rate": 0.468994140625,
+   "ci_low": 0.46136078625070104,
+   "ci_high": 0.4766420316432674,
+   "seconds": 3989.6705224514008,
+   "lookahead": {
+    "k": 6,
+    "sims": 16,
+    "threshold": 1.01,
+    "min_prior": 0.005,
+    "margin": 0.02,
+    "opponent": "balanced",
+    "win": 1.0,
+    "loss": -0.3333333333333333,
+    "leaf_batch": 8192,
+    "phases": null,
+    "horizon": "turn",
+    "max_own": 40,
+    "turns": 2,
+    "setup_k": null,
+    "setup_sims": 64,
+    "past_setup": false,
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 1068032,
+    "searched": 683192,
+    "changed": 152914,
+    "searched_frac": 0.639673717641419,
+    "changed_frac": 0.14317361277564716
+   },
+   "diagnostic": false
+  }
+ ],
+ "chosen": {
+  "key": "open_sims",
+  "label": "Openings: 64 imagined futures per spot",
+  "overrides": {
+   "turns": 2,
+   "margin": 0.02,
+   "setup_turns": 4,
+   "setup_sims": 64
+  },
+  "win_rate": 0.468994140625
+ }
+}

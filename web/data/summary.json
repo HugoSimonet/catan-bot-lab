@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T20:02:52.358257+00:00",
+ "generated_at": "2026-12-15T20:15:56.465232+00:00",
  "engine": {
   "random_games_per_sec": 43087.539851031055,
   "bot_games_per_sec": 9699.74874175753,
@@ -14019,6 +14019,220 @@
    }
   ]
  },
+ "lookahead_opening": {
+  "checkpoint": "runs/distill_r1/checkpoints/latest.pt",
+  "table": [
+   "balanced",
+   "ows",
+   "road_builder"
+  ],
+  "seed": 10000000,
+  "chosen": {
+   "key": "open_deep",
+   "label": "Openings: four turns ahead",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.02,
+    "setup_turns": 4
+   },
+   "win_rate": 0.4591064453125
+  },
+  "base": {
+   "turns": 2,
+   "margin": 0.02
+  },
+  "variants": [
+   {
+    "key": "base",
+    "label": "Current settings",
+    "overrides": {
+     "turns": 2,
+     "margin": 0.02
+    },
+    "games": 16384,
+    "win_rate": 0.445068359375,
+    "ci_low": 0.43747221294047317,
+    "ci_high": 0.4526902597063213,
+    "seconds": 3378.2946968078613,
+    "change": {},
+    "diagnostic": false,
+    "searched_frac": 0.6411605488652153,
+    "changed_frac": 0.14205433649837887
+   },
+   {
+    "key": "open_wide",
+    "label": "Openings: compare the network's top 12 spots",
+    "overrides": {
+     "turns": 2,
+     "margin": 0.02,
+     "setup_k": 12,
+     "setup_min_prior": 0.0
+    },
+    "games": 16384,
+    "win_rate": 0.4351806640625,
+    "ci_low": 0.42760509229809374,
+    "ci_high": 0.4427866254251237,
+    "seconds": 3891.204001188278,
+    "change": {
+     "setup_k": 12,
+     "setup_min_prior": 0.0
+    },
+    "diagnostic": false,
+    "searched_frac": 0.6576033907976934,
+    "changed_frac": 0.14726806523306102
+   },
+   {
+    "key": "open_wide_sims",
+    "label": "Openings: top 12 spots, 64 futures each",
+    "overrides": {
+     "turns": 2,
+     "margin": 0.02,
+     "setup_k": 12,
+     "setup_min_prior": 0.0,
+     "setup_sims": 64
+    },
+    "games": 16384,
+    "win_rate": 0.43994140625,
+    "ci_low": 0.43235554633690176,
+    "ci_high": 0.4475554237569268,
+    "seconds": 5719.363395214081,
+    "change": {
+     "setup_k": 12,
+     "setup_min_prior": 0.0,
+     "setup_sims": 64
+    },
+    "diagnostic": false,
+    "searched_frac": 0.6571948529411765,
+    "changed_frac": 0.14705514705882353
+   },
+   {
+    "key": "open_deep",
+    "label": "Openings: four turns ahead",
+    "overrides": {
+     "turns": 2,
+     "margin": 0.02,
+     "setup_turns": 4
+    },
+    "games": 16384,
+    "win_rate": 0.4591064453125,
+    "ci_low": 0.45148631968558495,
+    "ci_high": 0.46674574328480645,
+    "seconds": 3530.6086750030518,
+    "change": {
+     "setup_turns": 4
+    },
+    "diagnostic": false,
+    "searched_frac": 0.6399862243357488,
+    "changed_frac": 0.14367923460144927
+   }
+  ]
+ },
+ "lookahead_opening2": {
+  "checkpoint": "runs/distill_r1/checkpoints/latest.pt",
+  "table": [
+   "balanced",
+   "ows",
+   "road_builder"
+  ],
+  "seed": 10000000,
+  "chosen": {
+   "key": "open_sims",
+   "label": "Openings: 64 imagined futures per spot",
+   "overrides": {
+    "turns": 2,
+    "margin": 0.02,
+    "setup_turns": 4,
+    "setup_sims": 64
+   },
+   "win_rate": 0.468994140625
+  },
+  "base": {
+   "turns": 2,
+   "margin": 0.02,
+   "setup_turns": 4
+  },
+  "variants": [
+   {
+    "key": "base",
+    "label": "Openings four turns ahead",
+    "overrides": {
+     "turns": 2,
+     "margin": 0.02,
+     "setup_turns": 4
+    },
+    "games": 16384,
+    "win_rate": 0.4591064453125,
+    "ci_low": 0.45148631968558495,
+    "ci_high": 0.46674574328480645,
+    "seconds": 3530.6086750030518,
+    "change": {},
+    "diagnostic": false,
+    "searched_frac": 0.6399862243357488,
+    "changed_frac": 0.14367923460144927
+   },
+   {
+    "key": "open_deep6",
+    "label": "Openings: six turns ahead",
+    "overrides": {
+     "turns": 2,
+     "margin": 0.02,
+     "setup_turns": 6
+    },
+    "games": 16384,
+    "win_rate": 0.46124267578125,
+    "ci_low": 0.4536194365324368,
+    "ci_high": 0.46888408583502367,
+    "seconds": 3730.8716599941254,
+    "change": {
+     "setup_turns": 6
+    },
+    "diagnostic": false,
+    "searched_frac": 0.6394402102299952,
+    "changed_frac": 0.14324913152850982
+   },
+   {
+    "key": "open_deep8",
+    "label": "Openings: eight turns ahead",
+    "overrides": {
+     "turns": 2,
+     "margin": 0.02,
+     "setup_turns": 8
+    },
+    "games": 16384,
+    "win_rate": 0.45843505859375,
+    "ci_low": 0.4508159406725445,
+    "ci_high": 0.46607366363019664,
+    "seconds": 3949.4569475650787,
+    "change": {
+     "setup_turns": 8
+    },
+    "diagnostic": false,
+    "searched_frac": 0.6396895316193854,
+    "changed_frac": 0.14419418587470448
+   },
+   {
+    "key": "open_sims",
+    "label": "Openings: 64 imagined futures per spot",
+    "overrides": {
+     "turns": 2,
+     "margin": 0.02,
+     "setup_turns": 4,
+     "setup_sims": 64
+    },
+    "games": 16384,
+    "win_rate": 0.468994140625,
+    "ci_low": 0.46136078625070104,
+    "ci_high": 0.4766420316432674,
+    "seconds": 3989.6705224514008,
+    "change": {
+     "setup_sims": 64
+    },
+    "diagnostic": false,
+    "searched_frac": 0.639673717641419,
+    "changed_frac": 0.14317361277564716
+   }
+  ]
+ },
  "distill": [
   {
    "key": "distill_r1",
@@ -14792,6 +15006,146 @@
     }
    },
    {
+    "key": "distill_r1_opening",
+    "label": "+ openings 4 turns ahead",
+    "ablation": false,
+    "checkpoint": "runs/distill_r1/checkpoints/latest.pt",
+    "requested_games": 40000,
+    "seed": 50000000,
+    "config": {
+     "k": 6,
+     "sims": 16,
+     "threshold": 1.01,
+     "min_prior": 0.005,
+     "margin": 0.02,
+     "opponent": "balanced",
+     "win": 1.0,
+     "loss": -0.3333333333333333,
+     "leaf_batch": 8192,
+     "phases": null,
+     "horizon": "turn",
+     "max_own": 40,
+     "turns": 2,
+     "setup_k": null,
+     "setup_sims": null,
+     "past_setup": false,
+     "setup_min_prior": null,
+     "setup_turns": 4
+    },
+    "games": 40448,
+    "win_rate": 0.4557209256329114,
+    "ci_low": 0.4508717161247587,
+    "ci_high": 0.4605785452645768,
+    "avg_vp": 8.25212618670886,
+    "opponent_win_rate": {
+     "balanced": 0.20359473892405064,
+     "ows": 0.19570806962025317,
+     "road_builder": 0.1449762658227848
+    },
+    "seat_win_rate": [
+     0.46617879746835444,
+     0.48170490506329117,
+     0.4542128164556962,
+     0.4207871835443038
+    ],
+    "seconds": 8553.47203707695,
+    "lookahead": {
+     "k": 6,
+     "sims": 16,
+     "threshold": 1.01,
+     "min_prior": 0.005,
+     "margin": 0.02,
+     "opponent": "balanced",
+     "win": 1.0,
+     "loss": -0.3333333333333333,
+     "leaf_batch": 8192,
+     "phases": null,
+     "horizon": "turn",
+     "max_own": 40,
+     "turns": 2,
+     "setup_k": null,
+     "setup_sims": null,
+     "past_setup": false,
+     "setup_min_prior": null,
+     "setup_turns": 4,
+     "decisions": 2562048,
+     "searched": 1641200,
+     "changed": 366910,
+     "searched_frac": 0.6405812849720224,
+     "changed_frac": 0.14320965102917665
+    }
+   },
+   {
+    "key": "distill_r1_opening2",
+    "label": "+ 64 futures per opening spot",
+    "ablation": false,
+    "checkpoint": "runs/distill_r1/checkpoints/latest.pt",
+    "requested_games": 40000,
+    "seed": 50000000,
+    "config": {
+     "k": 6,
+     "sims": 16,
+     "threshold": 1.01,
+     "min_prior": 0.005,
+     "margin": 0.02,
+     "opponent": "balanced",
+     "win": 1.0,
+     "loss": -0.3333333333333333,
+     "leaf_batch": 8192,
+     "phases": null,
+     "horizon": "turn",
+     "max_own": 40,
+     "turns": 2,
+     "setup_k": null,
+     "setup_sims": 64,
+     "past_setup": false,
+     "setup_min_prior": null,
+     "setup_turns": 4
+    },
+    "games": 40448,
+    "win_rate": 0.45937994462025317,
+    "ci_low": 0.45452734962903374,
+    "ci_high": 0.46424025476107134,
+    "avg_vp": 8.271113528481013,
+    "opponent_win_rate": {
+     "balanced": 0.20265526107594936,
+     "ows": 0.19224683544303797,
+     "road_builder": 0.1457179588607595
+    },
+    "seat_win_rate": [
+     0.47142009493670883,
+     0.4799248417721519,
+     0.46281645569620256,
+     0.4233583860759494
+    ],
+    "seconds": 9489.078690052032,
+    "lookahead": {
+     "k": 6,
+     "sims": 16,
+     "threshold": 1.01,
+     "min_prior": 0.005,
+     "margin": 0.02,
+     "opponent": "balanced",
+     "win": 1.0,
+     "loss": -0.3333333333333333,
+     "leaf_batch": 8192,
+     "phases": null,
+     "horizon": "turn",
+     "max_own": 40,
+     "turns": 2,
+     "setup_k": null,
+     "setup_sims": 64,
+     "past_setup": false,
+     "setup_min_prior": null,
+     "setup_turns": 4,
+     "decisions": 2540544,
+     "searched": 1627590,
+     "changed": 362793,
+     "searched_frac": 0.6406462552902056,
+     "changed_frac": 0.1428013055471584
+    }
+   },
+   {
     "key": "distill_r1_soft",
     "label": "Side test: moves kept",
     "ablation": true,
@@ -14902,10 +15256,10 @@
     "road_builder"
    ],
    "games": 40448,
-   "win_rate": 0.45072685917721517,
-   "ci_low": 0.44588269659474333,
-   "ci_high": 0.4555803804286769,
-   "avg_vp": 8.216697982594937,
+   "win_rate": 0.45937994462025317,
+   "ci_low": 0.45452734962903374,
+   "ci_high": 0.46424025476107134,
+   "avg_vp": 8.271113528481013,
    "baseline": {
     "bot": "balanced",
     "win_rate": 0.289075,
@@ -14929,32 +15283,34 @@
     "max_own": 40,
     "turns": 2,
     "setup_k": null,
-    "setup_sims": null,
+    "setup_sims": 64,
     "past_setup": false,
-    "decisions": 2508800,
-    "searched": 1610294,
-    "changed": 356161,
-    "searched_frac": 0.6418582589285714,
-    "changed_frac": 0.1419646843112245
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 2540544,
+    "searched": 1627590,
+    "changed": 362793,
+    "searched_frac": 0.6406462552902056,
+    "changed_frac": 0.1428013055471584
    },
    "opponents": [
     {
+     "bot": "balanced",
+     "win_rate": 0.20265526107594936,
+     "ci_low": 0.19876607839005725,
+     "ci_high": 0.20660091978388986
+    },
+    {
      "bot": "ows",
-     "win_rate": 0.19511471518987342,
-     "ci_low": 0.19128167940226926,
-     "ci_high": 0.1990056592092811
+     "win_rate": 0.19224683544303797,
+     "ci_low": 0.18843573289968088,
+     "ci_high": 0.19611639092748248
     },
     {
      "bot": "road_builder",
-     "win_rate": 0.14705300632911392,
-     "ci_low": 0.14363504460252044,
-     "ci_high": 0.15053800486378613
-    },
-    {
-     "bot": "balanced",
-     "win_rate": 0.20710541930379747,
-     "ci_low": 0.20318410723002714,
-     "ci_high": 0.2110823621610722
+     "win_rate": 0.1457179588607595,
+     "ci_low": 0.14231313680170443,
+     "ci_high": 0.1491900712994565
     }
    ]
   },
@@ -14965,10 +15321,10 @@
     "dev_rush"
    ],
    "games": 4096,
-   "win_rate": 0.4267578125,
-   "ci_low": 0.41168606020757953,
-   "ci_high": 0.44196682238183577,
-   "avg_vp": 8.011962890625,
+   "win_rate": 0.455322265625,
+   "ci_low": 0.4401199717537874,
+   "ci_high": 0.470608286625756,
+   "avg_vp": 8.14892578125,
    "baseline": {
     "bot": "balanced",
     "win_rate": 0.35775,
@@ -14992,32 +15348,34 @@
     "max_own": 40,
     "turns": 2,
     "setup_k": null,
-    "setup_sims": null,
+    "setup_sims": 64,
     "past_setup": false,
-    "decisions": 299008,
-    "searched": 195048,
-    "changed": 45696,
-    "searched_frac": 0.6523169948630136,
-    "changed_frac": 0.1528253424657534
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 280576,
+    "searched": 182776,
+    "changed": 43281,
+    "searched_frac": 0.6514313412408759,
+    "changed_frac": 0.15425766993613138
    },
    "opponents": [
     {
      "bot": "ows",
-     "win_rate": 0.1630859375,
-     "ci_low": 0.1520883021254738,
-     "ci_high": 0.17471495778583596
+     "win_rate": 0.154541015625,
+     "ci_low": 0.1437952543212386,
+     "ci_high": 0.16593417522550294
     },
     {
      "bot": "dev_rush",
-     "win_rate": 0.0986328125,
-     "ci_low": 0.08987402580928602,
-     "ci_high": 0.10814377078070908
+     "win_rate": 0.091552734375,
+     "ci_low": 0.0830992488993266,
+     "ci_high": 0.10077165967431195
     },
     {
      "bot": "balanced",
-     "win_rate": 0.3115234375,
-     "ci_low": 0.29752265594712424,
-     "ci_high": 0.32587742858297086
+     "win_rate": 0.298583984375,
+     "ci_low": 0.28476287806024597,
+     "ci_high": 0.3127825490606458
     }
    ]
   },
@@ -15028,10 +15386,10 @@
     "port_master"
    ],
    "games": 4096,
-   "win_rate": 0.439453125,
-   "ci_low": 0.42431705862209157,
-   "ci_high": 0.45470265765182505,
-   "avg_vp": 8.121337890625,
+   "win_rate": 0.462890625,
+   "ci_low": 0.44766224530277593,
+   "ci_high": 0.47818854854252785,
+   "avg_vp": 8.244384765625,
    "baseline": {
     "bot": "balanced",
     "win_rate": 0.32675,
@@ -15055,32 +15413,34 @@
     "max_own": 40,
     "turns": 2,
     "setup_k": null,
-    "setup_sims": null,
+    "setup_sims": 64,
     "past_setup": false,
+    "setup_min_prior": null,
+    "setup_turns": 4,
     "decisions": 289280,
-    "searched": 185681,
-    "changed": 41546,
-    "searched_frac": 0.6418729258849557,
-    "changed_frac": 0.14361863938053096
+    "searched": 185871,
+    "changed": 42241,
+    "searched_frac": 0.6425297289823009,
+    "changed_frac": 0.14602115597345133
    },
    "opponents": [
     {
+     "bot": "port_master",
+     "win_rate": 0.11376953125,
+     "ci_low": 0.1044048644962478,
+     "ci_high": 0.12385800302526814
+    },
+    {
      "bot": "balanced",
-     "win_rate": 0.2685546875,
-     "ci_low": 0.2552029460391545,
-     "ci_high": 0.2823401629433975
+     "win_rate": 0.254638671875,
+     "ci_low": 0.2415308253534997,
+     "ci_high": 0.2682063313210412
     },
     {
      "bot": "ows",
-     "win_rate": 0.173095703125,
-     "ci_low": 0.16181703968988453,
-     "ci_high": 0.18498699293420517
-    },
-    {
-     "bot": "port_master",
-     "win_rate": 0.118896484375,
-     "ci_low": 0.10933950298245096,
-     "ci_high": 0.12916766275780595
+     "win_rate": 0.168701171875,
+     "ci_low": 0.15754408685593538,
+     "ci_high": 0.1804791187235192
     }
    ]
   },
@@ -15091,10 +15451,10 @@
     "dev_rush"
    ],
    "games": 4096,
-   "win_rate": 0.439697265625,
-   "ci_low": 0.42456006152931436,
-   "ci_high": 0.4549474784693043,
-   "avg_vp": 8.13330078125,
+   "win_rate": 0.454833984375,
+   "ci_low": 0.43963349507258676,
+   "ci_high": 0.4701191158575527,
+   "avg_vp": 8.237548828125,
    "baseline": {
     "bot": "balanced",
     "win_rate": 0.3035,
@@ -15118,32 +15478,34 @@
     "max_own": 40,
     "turns": 2,
     "setup_k": null,
-    "setup_sims": null,
+    "setup_sims": 64,
     "past_setup": false,
-    "decisions": 326144,
-    "searched": 208219,
-    "changed": 46847,
-    "searched_frac": 0.6384265845761381,
-    "changed_frac": 0.14363900608320251
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 325632,
+    "searched": 207667,
+    "changed": 46513,
+    "searched_frac": 0.6377352348663522,
+    "changed_frac": 0.14283915585691823
    },
    "opponents": [
     {
+     "bot": "road_builder",
+     "win_rate": 0.1484375,
+     "ci_low": 0.13787883399867754,
+     "ci_high": 0.15965500243051525
+    },
+    {
      "bot": "dev_rush",
-     "win_rate": 0.168212890625,
-     "ci_low": 0.15706948609819818,
-     "ci_high": 0.17997807203185254
+     "win_rate": 0.17138671875,
+     "ci_low": 0.16015500757286566,
+     "ci_high": 0.18323425897831036
     },
     {
      "bot": "balanced",
-     "win_rate": 0.234375,
-     "ci_low": 0.22165460329818562,
-     "ci_high": 0.24759318422609342
-    },
-    {
-     "bot": "road_builder",
-     "win_rate": 0.15771484375,
-     "ci_low": 0.14687419225579917,
-     "ci_high": 0.16919694571206767
+     "win_rate": 0.225341796875,
+     "ci_low": 0.21280721577841435,
+     "ci_high": 0.23839109393189253
     }
    ]
   },
@@ -15154,10 +15516,10 @@
     "port_master"
    ],
    "games": 4096,
-   "win_rate": 0.5048828125,
-   "ci_low": 0.48957364207326953,
-   "ci_high": 0.5201828324207696,
-   "avg_vp": 8.588623046875,
+   "win_rate": 0.531005859375,
+   "ci_low": 0.515700910869233,
+   "ci_high": 0.5462527021679147,
+   "avg_vp": 8.68798828125,
    "baseline": {
     "bot": "balanced",
     "win_rate": 0.33975,
@@ -15181,32 +15543,34 @@
     "max_own": 40,
     "turns": 2,
     "setup_k": null,
-    "setup_sims": null,
+    "setup_sims": 64,
     "past_setup": false,
-    "decisions": 312832,
-    "searched": 198905,
-    "changed": 43623,
-    "searched_frac": 0.6358205042962357,
-    "changed_frac": 0.13944545315057283
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 320000,
+    "searched": 203087,
+    "changed": 45076,
+    "searched_frac": 0.634646875,
+    "changed_frac": 0.1408625
    },
    "opponents": [
     {
      "bot": "road_builder",
-     "win_rate": 0.165283203125,
-     "ci_low": 0.1542226164188097,
-     "ci_high": 0.17697105701481763
+     "win_rate": 0.14892578125,
+     "ci_low": 0.1383519188763433,
+     "ci_high": 0.16015756500225337
     },
     {
      "bot": "port_master",
-     "win_rate": 0.103271484375,
-     "ci_low": 0.09432058670438526,
-     "ci_high": 0.11296586065494688
+     "win_rate": 0.1005859375,
+     "ci_low": 0.09174552918204266,
+     "ci_high": 0.11017485720556804
     },
     {
      "bot": "balanced",
-     "win_rate": 0.2265625,
-     "ci_low": 0.2140023169727975,
-     "ci_high": 0.23963511136101914
+     "win_rate": 0.219482421875,
+     "ci_low": 0.20707291923808893,
+     "ci_high": 0.23241762107937117
     }
    ]
   },
@@ -15217,10 +15581,10 @@
     "port_master"
    ],
    "games": 4096,
-   "win_rate": 0.449462890625,
-   "ci_low": 0.43428322681533005,
-   "ci_high": 0.46473726217136657,
-   "avg_vp": 8.15771484375,
+   "win_rate": 0.46240234375,
+   "ci_low": 0.44717554027169854,
+   "ci_high": 0.4776996061242013,
+   "avg_vp": 8.204833984375,
    "baseline": {
     "bot": "balanced",
     "win_rate": 0.34725,
@@ -15244,32 +15608,34 @@
     "max_own": 40,
     "turns": 2,
     "setup_k": null,
-    "setup_sims": null,
+    "setup_sims": 64,
     "past_setup": false,
-    "decisions": 300032,
-    "searched": 192786,
-    "changed": 43639,
-    "searched_frac": 0.6425514611774744,
-    "changed_frac": 0.1454478188993174
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 290816,
+    "searched": 186444,
+    "changed": 42426,
+    "searched_frac": 0.6411064040492958,
+    "changed_frac": 0.1458860585387324
    },
    "opponents": [
     {
      "bot": "dev_rush",
-     "win_rate": 0.1181640625,
-     "ci_low": 0.10863418454186106,
-     "ci_high": 0.12840951002428996
+     "win_rate": 0.120849609375,
+     "ci_low": 0.1112209397735377,
+     "ci_high": 0.1311888157643348
     },
     {
      "bot": "port_master",
-     "win_rate": 0.13427734375,
-     "ci_low": 0.12417770342244293,
-     "ci_high": 0.14506235697403683
+     "win_rate": 0.129150390625,
+     "ci_low": 0.11922622107517844,
+     "ci_high": 0.13976954110256035
     },
     {
      "bot": "balanced",
-     "win_rate": 0.298095703125,
-     "ci_low": 0.28428163541391194,
-     "ci_high": 0.3122881442575759
+     "win_rate": 0.28759765625,
+     "ci_low": 0.27393956951810344,
+     "ci_high": 0.30165378999120057
     }
    ]
   },
@@ -15280,10 +15646,10 @@
     "dev_rush"
    ],
    "games": 4096,
-   "win_rate": 0.427001953125,
-   "ci_low": 0.4119288683414997,
-   "ci_high": 0.4422118379726175,
-   "avg_vp": 8.072265625,
+   "win_rate": 0.445068359375,
+   "ci_low": 0.42990706716192884,
+   "ci_high": 0.46033259478013266,
+   "avg_vp": 8.14453125,
    "baseline": {
     "bot": "balanced",
     "win_rate": 0.33625,
@@ -15307,32 +15673,34 @@
     "max_own": 40,
     "turns": 2,
     "setup_k": null,
-    "setup_sims": null,
+    "setup_sims": 64,
     "past_setup": false,
-    "decisions": 299520,
-    "searched": 193139,
-    "changed": 43680,
-    "searched_frac": 0.6448283920940171,
-    "changed_frac": 0.14583333333333334
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 300544,
+    "searched": 194055,
+    "changed": 44569,
+    "searched_frac": 0.6456791684412265,
+    "changed_frac": 0.14829442610732538
    },
    "opponents": [
     {
-     "bot": "dev_rush",
-     "win_rate": 0.147705078125,
-     "ci_low": 0.13716928268090584,
-     "ci_high": 0.15890108257418112
-    },
-    {
      "bot": "ows",
-     "win_rate": 0.201416015625,
-     "ci_low": 0.189415956030942,
-     "ci_high": 0.2139756286585738
+     "win_rate": 0.191650390625,
+     "ci_low": 0.17988751987882248,
+     "ci_high": 0.2039911158226154
     },
     {
      "bot": "road_builder",
-     "win_rate": 0.223876953125,
-     "ci_low": 0.21137330049266978,
-     "ci_high": 0.23689806686942538
+     "win_rate": 0.225341796875,
+     "ci_low": 0.21280721577841435,
+     "ci_high": 0.23839109393189253
+    },
+    {
+     "bot": "dev_rush",
+     "win_rate": 0.137939453125,
+     "ci_low": 0.1277175911161877,
+     "ci_high": 0.14883982515082128
     }
    ]
   },
@@ -15343,10 +15711,10 @@
     "port_master"
    ],
    "games": 4096,
-   "win_rate": 0.4912109375,
-   "ci_low": 0.475916211199787,
-   "ci_high": 0.506522134710943,
-   "avg_vp": 8.424072265625,
+   "win_rate": 0.504150390625,
+   "ci_low": 0.48884170414409234,
+   "ci_high": 0.5194512991758408,
+   "avg_vp": 8.479736328125,
    "baseline": {
     "bot": "balanced",
     "win_rate": 0.35325,
@@ -15370,32 +15738,34 @@
     "max_own": 40,
     "turns": 2,
     "setup_k": null,
-    "setup_sims": null,
+    "setup_sims": 64,
     "past_setup": false,
-    "decisions": 312320,
-    "searched": 200286,
-    "changed": 45087,
-    "searched_frac": 0.6412845799180328,
-    "changed_frac": 0.14436155225409836
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 329728,
+    "searched": 211199,
+    "changed": 47713,
+    "searched_frac": 0.640524917507764,
+    "changed_frac": 0.14470411975931677
    },
    "opponents": [
     {
-     "bot": "port_master",
-     "win_rate": 0.11279296875,
-     "ci_low": 0.10346563263004303,
-     "ci_high": 0.12284593999266512
-    },
-    {
      "bot": "ows",
-     "win_rate": 0.2080078125,
-     "ci_low": 0.19585407543603353,
-     "ci_high": 0.22070874982043495
+     "win_rate": 0.20263671875,
+     "ci_low": 0.1906078176405694,
+     "ci_high": 0.21522288567245618
     },
     {
      "bot": "road_builder",
-     "win_rate": 0.18798828125,
-     "ci_low": 0.1763174005342795,
-     "ci_high": 0.2002438792966291
+     "win_rate": 0.18115234375,
+     "ci_low": 0.16965780436848443,
+     "ci_high": 0.19324441117076957
+    },
+    {
+     "bot": "port_master",
+     "win_rate": 0.112060546875,
+     "ci_low": 0.10276135942510242,
+     "ci_high": 0.1220867420234999
     }
    ]
   },
@@ -15406,10 +15776,10 @@
     "port_master"
    ],
    "games": 4096,
-   "win_rate": 0.505126953125,
-   "ci_low": 0.48981762867527984,
-   "ci_high": 0.5204266695434612,
-   "avg_vp": 8.381591796875,
+   "win_rate": 0.5029296875,
+   "ci_low": 0.48762188051557426,
+   "ci_high": 0.5182320041808491,
+   "avg_vp": 8.392578125,
    "baseline": {
     "bot": "balanced",
     "win_rate": 0.44475,
@@ -15433,32 +15803,34 @@
     "max_own": 40,
     "turns": 2,
     "setup_k": null,
-    "setup_sims": null,
+    "setup_sims": 64,
     "past_setup": false,
-    "decisions": 288256,
-    "searched": 187895,
-    "changed": 43555,
-    "searched_frac": 0.6518337866341031,
-    "changed_frac": 0.15109832926287745
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 299520,
+    "searched": 193720,
+    "changed": 44954,
+    "searched_frac": 0.6467681623931624,
+    "changed_frac": 0.15008680555555556
    },
    "opponents": [
     {
      "bot": "dev_rush",
-     "win_rate": 0.10693359375,
-     "ci_low": 0.09783516223839075,
-     "ci_high": 0.1167686409914706
+     "win_rate": 0.109130859375,
+     "ci_low": 0.09994558186866279,
+     "ci_high": 0.11904863488351614
     },
     {
      "bot": "port_master",
-     "win_rate": 0.20556640625,
-     "ci_low": 0.19346899842270845,
-     "ci_high": 0.2182155895867405
+     "win_rate": 0.2060546875,
+     "ci_low": 0.1939459589145347,
+     "ci_high": 0.2187142765443182
     },
     {
      "bot": "ows",
-     "win_rate": 0.182373046875,
-     "ci_low": 0.1708465674941992,
-     "ci_high": 0.19449476666856458
+     "win_rate": 0.181884765625,
+     "ci_low": 0.17037103843699594,
+     "ci_high": 0.19399464827636395
     }
    ]
   },
@@ -15469,10 +15841,10 @@
     "port_master"
    ],
    "games": 4096,
-   "win_rate": 0.50634765625,
-   "ci_low": 0.4910376163799289,
-   "ci_high": 0.5216458004623219,
-   "avg_vp": 8.41259765625,
+   "win_rate": 0.4970703125,
+   "ci_low": 0.481767995819151,
+   "ci_high": 0.5123781194844258,
+   "avg_vp": 8.39013671875,
    "baseline": {
     "bot": "balanced",
     "win_rate": 0.37475,
@@ -15496,32 +15868,34 @@
     "max_own": 40,
     "turns": 2,
     "setup_k": null,
-    "setup_sims": null,
+    "setup_sims": 64,
     "past_setup": false,
-    "decisions": 342528,
-    "searched": 218338,
-    "changed": 48343,
-    "searched_frac": 0.6374311005231689,
-    "changed_frac": 0.1411359071375187
+    "setup_min_prior": null,
+    "setup_turns": 4,
+    "decisions": 313856,
+    "searched": 200587,
+    "changed": 44747,
+    "searched_frac": 0.6391051947389886,
+    "changed_frac": 0.14257175265089722
    },
    "opponents": [
     {
      "bot": "dev_rush",
-     "win_rate": 0.176513671875,
-     "ci_low": 0.16514233495903902,
-     "ci_high": 0.18849122981087796
+     "win_rate": 0.174560546875,
+     "ci_low": 0.16324196669210025,
+     "ci_high": 0.18648900828020112
     },
     {
      "bot": "port_master",
-     "win_rate": 0.1376953125,
-     "ci_low": 0.1274815199924966,
-     "ci_high": 0.1485880725498104
+     "win_rate": 0.145751953125,
+     "ci_low": 0.13527759566718903,
+     "ci_high": 0.15689017979028233
     },
     {
      "bot": "road_builder",
-     "win_rate": 0.179443359375,
-     "ci_low": 0.16799387104152333,
-     "ci_high": 0.19149357842481704
+     "win_rate": 0.1826171875,
+     "ci_low": 0.17108434388912325,
+     "ci_high": 0.19474481399834248
     }
    ]
   }
@@ -15592,23 +15966,23 @@
   "rows": [
    {
     "bot": "learned",
-    "win_rate": 0.4488525390625,
-    "opening_ore_wheat": 0.4888627159915805,
-    "opening_wood_brick": 0.3070834625765351,
-    "opening_port": 0.120361328125,
-    "settlements": 1.4127197265625,
-    "cities": 2.00732421875,
-    "roads": 5.8935546875,
-    "dev_bought": 6.9532470703125,
-    "trades": 5.83349609375,
-    "longest_road": 0.1123046875,
-    "largest_army": 0.5618896484375,
-    "first_city_turn": 30.22882714400214
+    "win_rate": 0.46240234375,
+    "opening_ore_wheat": 0.48792340092876996,
+    "opening_wood_brick": 0.3042959042854408,
+    "opening_port": 0.1226806640625,
+    "settlements": 1.46923828125,
+    "cities": 1.9967041015625,
+    "roads": 5.9793701171875,
+    "dev_bought": 6.9700927734375,
+    "trades": 5.75146484375,
+    "longest_road": 0.1177978515625,
+    "largest_army": 0.5699462890625,
+    "first_city_turn": 30.530276700975804
    },
    {
     "bot": "balanced",
     "win_rate": 0.37642787318461035,
-    "opening_ore_wheat": 0.3984965367568658,
+    "opening_ore_wheat": 0.398496536756866,
     "opening_wood_brick": 0.42533938956706224,
     "opening_port": 0.20219109312145767,
     "settlements": 3.1632738141371006,
@@ -15623,7 +15997,7 @@
    {
     "bot": "ows",
     "win_rate": 0.2865899401107763,
-    "opening_ore_wheat": 0.6698413594118845,
+    "opening_ore_wheat": 0.669841359411885,
     "opening_wood_brick": 0.15651212119705635,
     "opening_port": 0.23662744901914204,
     "settlements": 0.5627592803290782,
@@ -15638,8 +16012,8 @@
    {
     "bot": "road_builder",
     "win_rate": 0.22929377126046935,
-    "opening_ore_wheat": 0.17175440334683642,
-    "opening_wood_brick": 0.6781200095983968,
+    "opening_ore_wheat": 0.17175440334683634,
+    "opening_wood_brick": 0.6781200095983976,
     "opening_port": 0.20868314433749816,
     "settlements": 3.955308337728101,
     "cities": 0.9125605790595781,
@@ -15653,8 +16027,8 @@
    {
     "bot": "dev_rush",
     "win_rate": 0.20258718785559765,
-    "opening_ore_wheat": 0.4973322768509913,
-    "opening_wood_brick": 0.12719607078481812,
+    "opening_ore_wheat": 0.49733227685099135,
+    "opening_wood_brick": 0.12719607078481798,
     "opening_port": 0.22822148028660388,
     "settlements": 0.771921696615023,
     "cities": 1.6880406647409687,
@@ -15668,8 +16042,8 @@
    {
     "bot": "port_master",
     "win_rate": 0.15514106857257098,
-    "opening_ore_wheat": 0.3366598603579934,
-    "opening_wood_brick": 0.4311289800018468,
+    "opening_ore_wheat": 0.33665986035799306,
+    "opening_wood_brick": 0.4311289800018467,
     "opening_port": 0.6675411085565773,
     "settlements": 3.034597411035586,
     "cities": 1.471938724510196,
@@ -15683,6 +16057,6 @@
   ]
  },
  "totals": {
-  "games_simulated": 18894424
+  "games_simulated": 19073624
  }
 }

@@ -191,3 +191,49 @@ now averages 46.4% over the ten tables (44.7% before), ahead of Balanced in its 
 The full evaluation saves each finished table to `results/evaluation_partial.json`: if the PC restarts (Windows
 Update did, once), run the same command again and it carries on from the next table. Pausing Windows Update
 before a long run avoids the restart altogether.
+
+## 10. Opening placements
+
+The look-ahead disagrees with the network most at the two opening settlements: on 128 test games it overrode a
+third of them (a fifth of other moves), with the widest value gaps of any move. Yet it compared only two or three
+spots there, because spots the network gives less than 0.5% are never tried. Placements are two decisions a game,
+so they can get a much bigger search for little extra time. `overnight opening` starts from the published settings
+(two turns ahead, `margin` 0.02; its result on the tuning games is reused) and tries, for the settlement
+placements only:
+
+- `open_wide`: the network's top 12 spots, however unlikely (`setup_k` 12, `setup_min_prior` 0)
+- `open_wide_sims`: the same with 64 imagined futures per spot (`setup_sims` 64)
+- `open_deep`: four turns ahead instead of two (`setup_turns` 4)
+
+It combines the ones that help, saves everything to `results/lookahead_tuning_opening.json`, then measures the
+chosen settings on the fresh games (the `distill_r1_opening` step; free if the current settings stay). Plan 7 to
+9 hours.
+
+```powershell
+.\.venv\Scripts\python.exe -m catanbot.overnight opening
+```
+
+Result (6.0 h): the wider shortlists lost (43.5% with 12 spots, 44.0% with 64 futures each, against 44.5%). The
+spots the network dismisses are rightly dismissed, and the best of twelve noisy scores is often just a lucky one.
+Looking four turns ahead won (45.9%) and, on the fresh games, scored 45.6% (45.1-46.1%) against 45.1% for 12% more
+time per game.
+
+The second night starts from four turns ahead (its result is reused) and tries six and eight turns, and 64
+imagined futures per spot (`results/lookahead_tuning_opening2.json`, step `distill_r1_opening2`):
+
+```powershell
+.\.venv\Scripts\python.exe -m catanbot.overnight opening --round 2
+```
+
+Result (5.9 h): six and eight turns added nothing (46.1% and 45.8%, against 45.9%), and 64 futures per spot won
+(46.9%). On the fresh games it scored 45.9% (45.5-46.4%), so the two nights together add 0.9 points (45.1% to
+45.9%, about 2.5 standard errors), for 235 ms per game instead of 189. Probably two turns after the opening is too
+early for the value network to judge it, which points at a better value network as the next step. The full
+evaluation with these settings, then the website data (about 3.5 hours):
+
+```powershell
+.\.venv\Scripts\python.exe -m catanbot.overnight final --lookahead tuned_open2
+```
+
+Result (3.5 h): ahead of Balanced in its seat at all ten tables, averaging 47.8% against 34.7% (46.4% before the
+opening work). Eight tables gained 0.9 to 2.9 points, and two moved by less than a point, within their noise.

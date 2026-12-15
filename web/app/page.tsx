@@ -71,7 +71,8 @@ export default function Home() {
         </Step>
         <Step n={3} title="An AI that finds its own way">
           A PPO agent with action masking trains through a curriculum, a self-play league and more practice
-          against the strategies it struggles with most. Before uncertain moves it imagines the next two turns.
+          against the strategies it struggles with most. Before uncertain moves it imagines the next two turns (four
+          when choosing where to settle).
         </Step>
       </section>
 
@@ -115,14 +116,18 @@ export default function Home() {
             <p className="mt-2 leading-relaxed text-muted">
               The first training run left the AI just behind the best strategy. A diagnosis of what it was practising
               against led to more focused training, a look-ahead now imagines the next two turns before uncertain
-              moves and steps in when it finds a clearly better one, and the network learned from the
-              look-ahead&apos;s own games.
+              moves and steps in when it finds a clearly better one, the network learned from the look-ahead&apos;s
+              own games, and the opening placements get a deeper look.
             </p>
             <Link href="/improving/" className="link mt-3 inline-block text-sm font-semibold">how it got better →</Link>
           </div>
           <dl className="grid grid-cols-2 gap-4">
             <Stat value={pct(improved.from.win_rate)} label={improved.from.label} />
-            <Stat value={pct(improved.to.win_rate)} label={improved.to.label} accent />
+            <Stat
+              value={pct(improved.to.win_rate)}
+              label={improved.to.lookahead?.searched_frac != null ? "Today's agent, with look-ahead" : "Today's agent"}
+              accent
+            />
           </dl>
         </section>
       )}

@@ -4,12 +4,12 @@ import Link from "next/link";
 import { Legend, LineChart, WinRateBars } from "@/components/charts";
 import { SUMMARY, finalStep, mainSteps } from "@/lib/data";
 import { botColor, botLabel, compact, fmtInt, pct } from "@/lib/theme";
-import type { DistillRun, ImprovementStep, TrainingPhase } from "@/lib/types";
+import type { DistillRun, ImprovementStep, LookaheadTuning, TrainingPhase } from "@/lib/types";
 
 export const metadata: Metadata = {
   title: "Making it stronger",
   description:
-    "What happened after the first training run: a diagnosis, more training against the strongest strategies, a look-ahead before uncertain moves, re-tuning it, and teaching the network from its own look-ahead.",
+    "What happened after the first training run: a diagnosis, more training against the strongest strategies, a look-ahead before uncertain moves, re-tuning it, teaching the network from its own look-ahead, and a deeper look at the opening placements.",
 };
 
 const STEP_COLORS = { alone: "#e8a3ad", lookahead: "#d1495b", final: "#9e2235" };
@@ -58,9 +58,9 @@ export default function Improving() {
               <strong className="text-fg">{pct(base.win_rate)}</strong>.
             </>
           )}{" "}
-          Four changes followed: more training aimed at the opponents it was losing to, a look-ahead that imagines
-          the next turns before an uncertain move, re-tuning that look-ahead (twice), and teaching the network from
-          the look-ahead&apos;s own games.
+          Five changes followed: more training aimed at the opponents it was losing to, a look-ahead that imagines
+          the next turns before an uncertain move, re-tuning that look-ahead (twice), teaching the network from the
+          look-ahead&apos;s own games, and a deeper look-ahead for the opening placements.
           {final && first && final !== first && (
             <>
               {" "}Together they take it to <strong className="text-fg">{pct(final.win_rate)}</strong> ({pts(final.win_rate - first.win_rate)}).
@@ -314,6 +314,8 @@ export default function Improving() {
       {distill.some((d) => d.key === "distill_r1") && <DistillSection step={step} runs={distill} />}
 
       {s.lookahead_retuning && <RetuneAgainSection step={step} />}
+
+      {s.lookahead_opening && <OpeningSection step={step} />}
 
       <section className="prose-body max-w-3xl">
         <h2 className="font-display text-2xl font-semibold">What the look-ahead is allowed to know</h2>
@@ -822,7 +824,7 @@ function RetuneAgainSection({ step }: { step: StepFn }) {
           </p>
           {before && after && (
             <p>
-              On the evaluation games, the published agent goes from {pct(before.win_rate)} to{" "}
+              On the evaluation games, the agent goes from {pct(before.win_rate)} to{" "}
               <strong>{pct(after.win_rate)}</strong> ({pts(after.win_rate - before.win_rate)}), at the same cost per
               game.
             </p>
@@ -837,6 +839,121 @@ function RetuneAgainSection({ step }: { step: StepFn }) {
                 from their moves could add at most about that much.
               </p>
             </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** "Openings: four turns ahead" -> "Four turns ahead". */
+const openingLabel = (label: string) => {
+  const s = label.replace(/^Openings:?\s*/, "");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+
+function OpeningSection({ step }: { step: StepFn }) {
+  const rounds = [SUMMARY.lookahead_opening, SUMMARY.lookahead_opening2].filter((t): t is LookaheadTuning => !!t);
+  const r1 = rounds[0];
+  const v = (key: string) => rounds.flatMap((t) => t.variants).find((x) => x.key === key);
+  const base = v("base") ?? r1.variants[0];
+  const ms = (x: { seconds: number; games: number }) => Math.round((1000 * x.seconds) / x.games);
+  const wide = v("open_wide");
+  const wideSims = v("open_wide_sims");
+  const deep = v("open_deep");
+  const deep6 = v("open_deep6");
+  const deep8 = v("open_deep8");
+  const sims = v("open_sims");
+  const before = step("distill_r1_retuned");
+  const mid = step("distill_r1_opening");
+  const after = step("distill_r1_opening2") ?? mid;
+  const normalSims = before?.lookahead?.sims ?? 16;
+  return (
+    <section>
+      <SectionTitle
+        title="7 · A deeper look at the opening"
+        sub={`The look-ahead disagrees with the network most on the two opening settlements: on test games it overrode about a third of them, against a fifth of the other moves it searched. They are only two decisions a game, so they can afford a much bigger search. Two rounds of tuning, ${fmtInt(base.games)} tuning games per row, against ${r1.table.map(botLabel).join(", ")}; only the settlement placements change.`}
+      />
+      <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr] lg:items-start">
+        <div className="card overflow-x-auto p-2 sm:p-4">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Opening settlements</th>
+                <th>Win rate</th>
+                <th>vs before</th>
+                <th>Per game</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rounds.map((t, i) => {
+                const b = t.variants.find((x) => x.key === "base") ?? t.variants[0];
+                // Each later round starts from the previous round's choice, already shown above.
+                const rows = t.variants.filter((x) => i === 0 || x.key !== b.key);
+                return [
+                  <tr key={`round${i}`}>
+                    <td colSpan={4} className="pt-4 text-xs font-semibold uppercase tracking-wide text-muted">
+                      Round {i + 1} · from {i === 0 ? "the settings in section 6" : "round 1's choice"}
+                    </td>
+                  </tr>,
+                  ...rows.map((x) => (
+                    <tr key={`${i}-${x.key}`} className={x.key === t.chosen.key ? "font-semibold" : ""}>
+                      <td>
+                        {x.key === b.key ? "Current settings" : openingLabel(x.label)}
+                        {x.key === t.chosen.key ? " (chosen)" : ""}
+                      </td>
+                      <td>{pct(x.win_rate, 1)}</td>
+                      <td>{x.key === b.key ? "–" : pts(x.win_rate - b.win_rate)}</td>
+                      <td>{ms(x)} ms</td>
+                    </tr>
+                  )),
+                ];
+              })}
+            </tbody>
+          </table>
+          <p className="px-2 pb-1 pt-3 text-xs text-muted">
+            The same games for every row (95% intervals about ±0.8 points; the comparison between rows is tighter).
+            Unless a row says otherwise, the look-ahead compares the spots the network gives at least 0.5%, in{" "}
+            {normalSims} imagined futures each, and the rest of the game keeps the settings of section 6.
+          </p>
+        </div>
+        <div className="prose-body">
+          {deep && (
+            <p>
+              <strong>Looking further ahead</strong> won: scoring each spot four turns after placing it instead of two
+              gained {pts(deep.win_rate - base.win_rate)}
+              {deep6 && deep8 && (
+                <>
+                  , while six and eight turns added nothing more ({pts(deep6.win_rate - deep.win_rate)} and{" "}
+                  {pts(deep8.win_rate - deep.win_rate)})
+                </>
+              )}
+              .
+              {sims && (
+                <>
+                  {" "}Then {Number(sims.overrides.setup_sims)} imagined futures per spot instead of {normalSims} gained
+                  another {pts(sims.win_rate - deep.win_rate)}.
+                </>
+              )}{" "}
+              Probably two turns in is too early for the value network to judge a start: a few more rounds of dice let
+              each spot&apos;s production show, and more futures average out their luck.
+            </p>
+          )}
+          {wide && (
+            <p>
+              <strong>A wider shortlist lost</strong> ({pts(wide.win_rate - base.win_rate)} for the network&apos;s top
+              12 spots{wideSims ? `, ${pts(wideSims.win_rate - base.win_rate)} even with 64 futures each` : ""}). The
+              spots the network dismisses are rightly dismissed, and the best of twelve noisy scores is often just the
+              luckiest one.
+            </p>
+          )}
+          {before && after && after !== before && (
+            <p>
+              On the evaluation games the agent goes from {pct(before.win_rate)}
+              {mid && mid !== after ? ` to ${pct(mid.win_rate)}` : ""} to <strong>{pct(after.win_rate)}</strong> (
+              {pts(after.win_rate - before.win_rate)}), less than on the tuning games, as expected when the best of
+              several rows is picked on them. A game takes {ms(after)} ms instead of {ms(before)}.
+            </p>
           )}
         </div>
       </div>

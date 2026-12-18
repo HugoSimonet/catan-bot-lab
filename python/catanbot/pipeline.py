@@ -313,10 +313,15 @@ OPENING2_VARIANTS: list[tuple[str, str, dict]] = [
     ("open_sims", "Openings: 64 imagined futures per spot", {"setup_sims": 64}),
 ]
 OPENING2 = RESULTS / "lookahead_tuning_opening2.json"
+#: Plan #2 (`overnight value`): a separate value network scores the imagined futures (``catanbot.value``).
+#: Of the networks trained, the one with the lowest value error on the held-out games is played with the
+#: current settings (`choose_value_net`).
+VALUE_NET = RESULTS / "value_net.json"
 #: Variants that use knowledge a player wouldn't have: measured, never chosen or combined.
 DIAGNOSTIC = {"actual"}
 #: Names for chosen settings (`--lookahead tuned`, `lookahead: tuned_r1` in configs/improvements.yaml).
-TUNED = {"tuned": TUNING, "tuned_r1": RETUNING, "tuned_open": OPENING, "tuned_open2": OPENING2}
+TUNED = {"tuned": TUNING, "tuned_r1": RETUNING, "tuned_open": OPENING, "tuned_open2": OPENING2,
+         "tuned_value": VALUE_NET}
 #: A change is kept if it beats the base settings by at least this much on the tuning games.
 TUNE_MIN_GAIN = 0.005
 
@@ -329,13 +334,48 @@ def tuned_lookahead(name: str = "tuned") -> LookaheadConfig | None:
 
 def lookahead_from_arg(arg: str) -> LookaheadConfig:
     """'tuned' (`pipeline tune`), 'tuned_r1' (`overnight retune`), 'tuned_open' / 'tuned_open2'
-    (`overnight opening --round 1/2`), 'default', or JSON overrides."""
+    (`overnight opening --round 1/2`), 'tuned_value' (`overnight value`), 'default', or JSON overrides."""
     if arg in TUNED:
         la = tuned_lookahead(arg)
         if la is None:
             raise SystemExit(f"{TUNED[arg]} has no chosen settings yet: run the tuning first")
         return la
     return LookaheadConfig() if arg == "default" else LookaheadConfig(**json.loads(arg))
+
+
+def choose_value_net(runs: list[tuple[str, str, Path]], base: str = "tuned_open2") -> dict:
+    """Of the value networks trained in ``runs`` ((key, label, run folder)), pick the one with the lowest
+    value error on the held-out games; its look-ahead settings are ``base``'s with it scoring the futures.
+    If none beats the policy's own value head on those games, ``base``'s settings are kept as they are.
+    Written to VALUE_NET (`lookahead: tuned_value`)."""
+    t = _load(TUNED[base])
+    if not (t and t.get("chosen")):
+        raise SystemExit(f"{TUNED[base]} has no chosen settings")
+    settings = t["chosen"]["overrides"]
+    nets = []
+    for key, label, run in runs:
+        meta = json.loads((Path(run) / "value.json").read_text())
+        nets.append({"key": key, "label": label, "path": (Path(run) / "checkpoints" / "best.pt").as_posix(),
+                     **{k: meta.get(k) for k in ("size", "config", "weights", "init", "train_rows",
+                                                 "validation_rows", "epochs", "lr", "best_epoch", "best",
+                                                 "baseline", "history", "bootstrap", "horizon", "lam")},
+                     "generation": (meta.get("generation") or [None])[0]})
+    best = min(nets, key=lambda r: r["best"]["value_mse"])
+    old = nets[0]["baseline"]
+    own = "The network's own value head"
+    if old and best["best"]["value_mse"] >= old["value_mse"]:
+        chosen = {"key": "own", "label": own, "overrides": settings}
+    else:
+        chosen = {"key": best["key"], "label": best["label"], "overrides": {**settings, "value_net": best["path"]}}
+    out = {"base": base, "settings": settings, "nets": nets, "chosen": chosen}
+    _dump(VALUE_NET, out)
+    for r in nets:
+        b = r["best"]
+        print(f"{r['label']:66s} value error {b['value_mse']:.4f}, win AUC {b['win_auc']:.3f} (epoch {r['best_epoch']})")
+    if old:
+        print(f"{own:66s} value error {old['value_mse']:.4f}, win AUC {old['win_auc']:.3f}")
+    print(f"chosen: {chosen['label']} {chosen['overrides']}")
+    return out
 
 
 def tune_lookahead(checkpoint: str, games: int = 16_384, seed: int = EVAL_SEED,
@@ -772,6 +812,23 @@ def export() -> dict:
                          | {"change": v.get("change"), "diagnostic": bool(v.get("diagnostic")),
                             "searched_frac": v["lookahead"].get("searched_frac"),
                             "changed_frac": v["lookahead"].get("changed_frac")} for v in tun["variants"]]}
+    vn = _load(VALUE_NET)
+    if vn and vn["nets"]:
+        gen = vn["nets"][0]["generation"] or {}
+        games += gen.get("games", 0)
+        summary["value_net"] = {
+            "chosen": vn["chosen"]["key"],
+            "generation": {"checkpoint": gen.get("checkpoint"), "games": gen.get("games", 0),
+                           "rows": gen.get("rows", 0), "win_rate": gen.get("wins", 0) / max(1, gen.get("games", 0)),
+                           "hours": gen.get("seconds", 0) / 3600, "explore": gen.get("explore"),
+                           "keep": gen.get("keep")},
+            "baseline": _value_metrics(vn["nets"][0]["baseline"]),
+            "nets": [{k: n.get(k) for k in ("key", "label", "size", "weights", "train_rows", "validation_rows",
+                                             "epochs", "best_epoch", "horizon", "lam")}
+                     | {"from_policy": bool(n.get("init")), "bootstrap": bool(n.get("bootstrap")),
+                        "hours": sum(h["minutes"] for h in n["history"][-1:]) / 60,
+                        "best": _value_metrics(n["best"])} for n in vn["nets"]],
+        }
     rounds = _distill_rounds()
     if rounds:
         # Count each round's generated games once (later rounds also train on earlier rounds' games).
@@ -801,6 +858,13 @@ def export() -> dict:
     summary["totals"] = {"games_simulated": int(games)}
     _dump(WEB_DATA / "summary.json", summary)
     return summary
+
+
+def _value_metrics(m: dict) -> dict:
+    """Held-out value error and win AUC, overall and per game stage ("value_mse[turns 1-19]", ...)."""
+    stages = [k[len("value_mse["):-1] for k in m if k.startswith("value_mse[")]
+    return {"value_mse": m["value_mse"], "win_auc": m["win_auc"],
+            "stages": [{"stage": s, "value_mse": m[f"value_mse[{s}]"], "win_auc": m[f"win_auc[{s}]"]} for s in stages]}
 
 
 def _distill_rounds() -> list[dict]:

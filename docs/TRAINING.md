@@ -237,3 +237,66 @@ evaluation with these settings, then the website data (about 3.5 hours):
 
 Result (3.5 h): ahead of Balanced in its seat at all ten tables, averaging 47.8% against 34.7% (46.4% before the
 opening work). Eight tables gained 0.9 to 2.9 points, and two moved by less than a point, within their noise.
+
+## 11. A separate value network
+
+The look-ahead plays each candidate move a few turns forward and asks the network's value head how good the
+position it reached is. That head shares its layers with the policy and was trained by PPO alongside it. On
+positions from games against the strategy bots it barely tells good from bad early in the game. At the
+opening placements it ranks a position the agent went on to win above one it lost 54% of the time (50% = a coin
+flip), and its squared error is worse than always guessing the average win rate. That is probably why looking
+further ahead helped the openings so much.
+
+`overnight value` (`catanbot/value.py`) trains a separate network that only judges positions:
+
+1. It plays 3 million games with the published network and no look-ahead (about 1.6 ms a game) against all ten
+   tables of three strategy bots, playing a move sampled from its policy at a quarter of its decisions so the data
+   also covers second-choice moves. From each game it keeps a quarter of the positions the look-ahead scores: the
+   agent's first decision after the opponents have moved, and its opening settlements. That is about 15 million
+   positions, stored one byte per feature in `data/value` (23 GB; delete it once you're done). Each position gets
+   who won and every player's final points.
+2. It trains three candidates, holding out 2% of the games:
+   - `value_ft`: the policy's own encoder size, starting from its weights, with a larger head that predicts who
+     wins (me, any of the three opponents, nobody) and, as a side task, every player's final points;
+   - `value_td`: the same, but half of each target is what `value_ft` predicts for the same game's first recorded
+     position at least 20 turns later (TD-style). The dice of those turns are known by then, so the target is less
+     noisy, which matters most early in the game;
+   - `value_big`: twice as wide and deep (9.5M weights instead of 2.1M), from scratch, with the targets that worked
+     better at the smaller size.
+3. It keeps the candidate with the lowest error on the held-out games (`results/value_net.json`), if it beats the
+   old value head there, and plays it with the published settings on the fresh games (step `distill_r1_value`,
+   `lookahead: tuned_value`). If no candidate beats the old head, the published result is reused.
+
+On a test with 100,000 games, a separate network already did slightly better than the old head on held-out games
+(squared error 0.320 against 0.328; at the opening placements it ranked winners above losers 57% of the time
+against 54%), and the TD-style targets helped a little. Thirty times the data should help more. Plan about 6.5 hours:
+1.3 h of games, 2.5 h of training, then 2.7 h on the fresh games.
+
+```powershell
+.\.venv\Scripts\python.exe -m catanbot.overnight value
+```
+
+Result (5.9 h: 1.3 h of games, 2.2 h of training, 2.4 h on the fresh games). With 150 times the data of the
+test, every candidate beat the old head clearly, at every stage of the game. The stage columns give how often a
+position from a game the agent won is rated above one from a game it lost (295,256 held-out positions):
+
+| Scores the futures | Weights | Squared error | Openings | Turns 1-19 | Turns 20-59 | Turns 60+ |
+|---|---|---|---|---|---|---|
+| The network's own value head | shared | 0.3223 | 53% | 65% | 80% | 86% |
+| `value_ft` | 2.1M | 0.2902 | 61% | 72% | 83% | 88% |
+| **`value_td` (chosen)** | 2.1M | **0.2899** | 61% | 72% | 83% | 88% |
+| `value_big` (TD targets) | 9.5M | 0.2948 | 62% | 72% | 82% | 88% |
+
+The TD-style targets helped only a little, and the big network judged openings slightly better but the rest of
+the game worse after the same four passes (it was still improving slowly). On the fresh games, scoring the futures
+with `value_td` lifts the agent from 45.9% to 49.4% (48.9-49.9%), its largest gain since the second training
+phase. Every seat improved, and a game takes 217 ms instead of 235 because the value network is cheaper to run
+than the policy network. The full evaluation with these settings, then the website data (about 3.3 hours):
+
+```powershell
+.\.venv\Scripts\python.exe -m catanbot.overnight final --lookahead tuned_value
+```
+
+Result (3.3 h): ahead of Balanced in its seat at all ten tables, averaging 51.0% against 34.7% (47.8% before).
+Every table gained, by 1.4 to 4.3 points (six of them with non-overlapping confidence intervals), and the agent
+now wins more than half its games at five of the ten tables.

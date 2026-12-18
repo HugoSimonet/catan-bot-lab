@@ -22,7 +22,7 @@ export function mainSteps() {
 /** Look-ahead settings that decide which moves are played (the rest are statistics). */
 const LA_SETTINGS = [
   "k", "sims", "threshold", "min_prior", "margin", "opponent", "horizon", "turns",
-  "setup_k", "setup_sims", "setup_min_prior", "setup_turns", "past_setup",
+  "setup_k", "setup_sims", "setup_min_prior", "setup_turns", "past_setup", "value_net",
 ] as const;
 
 /** Values of settings that older results don't record. */

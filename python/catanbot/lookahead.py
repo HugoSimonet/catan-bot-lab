@@ -11,7 +11,8 @@ simulated in Rust (``catan_core::search``):
   policy, opponents are played by a stand-in bot, and the continuation stops
   at the agent's first decision after theirs (``horizon="turn"``, normally the
   start of its next turn) or at the end of the game;
-- the agent's own value network scores where each continuation ended up.
+- the agent's own value network scores where each continuation ended up
+  (or a separate one, ``value_net``: ``catanbot.value``).
 
 Every candidate sees the same continuations (same re-dealt cards and dice).
 The move with the best average score is played, if it beats the policy's
@@ -72,6 +73,9 @@ class LookaheadConfig:
     past_setup: bool = False
     setup_min_prior: float | None = None
     setup_turns: int | None = None
+    #: A separate network that scores the imagined futures (a ``GraphValueNet`` checkpoint, see
+    #: ``catanbot.value``) instead of the policy's own value head. None: the policy's value head.
+    value_net: str | None = None
 
     def label(self) -> str:
         return f"k{self.k}_s{self.sims}_t{self.threshold:g}_m{self.margin:g}"
@@ -85,10 +89,17 @@ class LookaheadConfig:
 @torch.no_grad()
 def _forward(net: torch.nn.Module, obs: np.ndarray, mask: np.ndarray, device, batch: int,
              want: str) -> np.ndarray:
-    """Values (``want="value"``) or argmax actions (``want="action"``) in batches."""
+    """Values (``want="value"``) or argmax actions (``want="action"``) in batches.
+
+    ``net`` is a policy, or for values also a value network (anything with a ``value(obs)`` method).
+    """
     out = np.empty(len(obs), dtype=np.float32 if want == "value" else np.int64)
+    value_only = want == "value" and hasattr(net, "value")
     for i in range(0, len(obs), batch):
         o = torch.from_numpy(obs[i:i + batch]).to(device, non_blocking=True)
+        if value_only:
+            out[i:i + batch] = net.value(o).float().cpu().numpy()
+            continue
         m = torch.from_numpy(mask[i:i + batch]).to(device, non_blocking=True)
         logits, v = net(o, m)
         out[i:i + batch] = (v.float() if want == "value" else logits.argmax(-1)).cpu().numpy()
@@ -99,11 +110,25 @@ def values_of(net: torch.nn.Module, obs: np.ndarray, mask: np.ndarray, device, b
     return _forward(net, obs, mask, device, batch, "value")
 
 
+_VALUE_NETS: dict[tuple[str, str], torch.nn.Module] = {}
+
+
+def value_net(path: str, device) -> torch.nn.Module:
+    """A separate value network, loaded once per process."""
+    key = (path, str(device))
+    if key not in _VALUE_NETS:
+        from catanbot.model import load_policy
+        _VALUE_NETS[key] = load_policy(path, device)
+    return _VALUE_NETS[key]
+
+
 class Lookahead:
     """Chooses actions for a batch of pending decisions of one policy."""
 
     def __init__(self, net: torch.nn.Module, cfg: LookaheadConfig, device, seed: int = 0) -> None:
         self.net, self.cfg, self.device = net, cfg, device
+        #: Scores the imagined futures: a separate value network, or the policy's own value head.
+        self.scorer = value_net(cfg.value_net, device) if cfg.value_net else net
         self.calls = 0
         self.seed = seed
         self.searched = 0
@@ -210,7 +235,7 @@ class Lookahead:
             raise ValueError(f"unknown horizon {c.horizon!r}")
         total = term.astype(np.float64)
         if len(slot):
-            v = values_of(self.net, obs, mask, self.device, c.leaf_batch)
+            v = values_of(self.scorer, obs, mask, self.device, c.leaf_batch)
             np.add.at(total, slot, v)
         return np.where(count > 0, total / np.maximum(count, 1), -np.inf).reshape(len(envs), k)
 

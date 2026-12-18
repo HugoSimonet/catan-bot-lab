@@ -1,49 +1,49 @@
 [
  {
   "id": "ai-win-1",
-  "title": "Learned agent wins (70 turns)",
+  "title": "Learned agent wins (73 turns)",
   "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
   "players": [
-   "ows",
    "road_builder",
    "learned",
-   "balanced"
+   "balanced",
+   "ows"
   ],
-  "winner": 2,
-  "turns": 70,
+  "winner": 1,
+  "turns": 73,
   "featured": true
  },
  {
   "id": "ai-win-2",
-  "title": "Learned agent wins (70 turns)",
+  "title": "Learned agent wins (73 turns)",
   "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
   "players": [
-   "ows",
    "road_builder",
    "learned",
-   "balanced"
+   "balanced",
+   "ows"
   ],
-  "winner": 2,
-  "turns": 70,
+  "winner": 1,
+  "turns": 73,
   "featured": false
  },
  {
   "id": "ai-win-3",
-  "title": "Learned agent wins (70 turns)",
+  "title": "Learned agent wins (73 turns)",
   "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
   "players": [
-   "ows",
    "road_builder",
    "learned",
-   "balanced"
+   "balanced",
+   "ows"
   ],
-  "winner": 2,
-  "turns": 70,
+  "winner": 1,
+  "turns": 73,
   "featured": false
  },
  {
   "id": "ai-loss-4",
-  "title": "Balanced beats the learned agent (77 turns)",
+  "title": "Balanced beats the learned agent (73 turns)",
   "description": "Reinforcement-learning agent vs the three strongest strategy bots.",
   "players": [
    "learned",
@@ -52,7 +52,7 @@
    "road_builder"
   ],
   "winner": 1,
-  "turns": 77,
+  "turns": 73,
   "featured": false
  },
  {

@@ -11,6 +11,7 @@ an interruption resumes where it stopped.
     python -m catanbot.overnight retune              # re-tune the look-ahead for the published network (~6-9 h)
     python -m catanbot.overnight opening             # tune the look-ahead's opening placements (~7-9 h)
     python -m catanbot.overnight opening --round 2   # again, from four turns ahead (~7 h)
+    python -m catanbot.overnight value               # a separate value network for the look-ahead (~6.5 h)
 
 Every run ends by measuring the new steps of ``configs/improvements.yaml`` on
 the fresh evaluation games (``pipeline improvements``).
@@ -19,12 +20,14 @@ the fresh evaluation games (``pipeline improvements``).
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
 from catanbot import pipeline
+from catanbot import value as value_net
 from catanbot.distill import generate, train
 
 #: The network the next rounds start from.
@@ -116,6 +119,49 @@ def opening(games: int, round_: int = 1) -> None:
     pipeline.improvements()
 
 
+#: Plan #2: a separate value network scores the look-ahead's imagined futures (``catanbot.value``). The
+#: candidates learn from the same positions, recorded in games without look-ahead (about 25 GB for 3M games).
+VALUE_DATA = Path("data/value")
+VALUE_LABELS = {
+    "value_ft": "Same size as the network's own, from its weights",
+    "value_td": "Same, half the target from 20 turns later",
+    "value_big": "Twice as wide and deep, from scratch",
+}
+
+
+def value(games: int, hours: float) -> None:
+    _stage(f"play {games:,} games without look-ahead and record positions (at most {hours:g} h)")
+    value_net.generate(FINAL, VALUE_DATA, games, hours=hours)
+    runs = Path("runs")
+
+    def trained(key: str) -> dict:
+        return json.loads((runs / key / "value.json").read_text())
+
+    def best(key: str) -> str:
+        return (runs / key / "checkpoints" / "best.pt").as_posix()
+
+    def run(key: str, label: str, **kw) -> None:
+        if (runs / key / "value.json").exists():
+            _stage(f"{runs / key} already trained")
+            return
+        _stage(f"train {runs / key}: {label}")
+        value_net.train(VALUE_DATA, runs / key, compare=FINAL, **kw)
+
+    run("value_ft", VALUE_LABELS["value_ft"], size="base", init=FINAL, lr=1e-4)
+    # Targets partly from what value_ft predicts 20 turns later in the same game (TD-style).
+    run("value_td", VALUE_LABELS["value_td"], size="base", init=FINAL, lr=1e-4, bootstrap=best("value_ft"))
+    td_helped = trained("value_td")["best"]["value_mse"] < trained("value_ft")["best"]["value_mse"]
+    labels = dict(VALUE_LABELS)
+    if td_helped:
+        labels["value_big"] += ", targets from 20 turns later"
+    # The larger network gets the targets that worked best at the smaller size.
+    run("value_big", labels["value_big"], size="big", lr=3e-4, bootstrap=best("value_td") if td_helped else None)
+    _stage("choose the value network with the lowest error on the held-out games")
+    pipeline.choose_value_net([(key, labels[key], runs / key) for key in labels])
+    _stage("measure on the fresh evaluation games")
+    pipeline.improvements()
+
+
 def final(checkpoint: str, games: int, lookahead: str = "tuned") -> None:
     la = pipeline.lookahead_from_arg(lookahead)
     _stage(f"evaluate {checkpoint} with the {lookahead} look-ahead {la} on all ten tables")
@@ -139,7 +185,11 @@ def main() -> None:
     f = sub.add_parser("final")
     f.add_argument("--checkpoint", default=FINAL)
     f.add_argument("--games", type=int, default=40_000)
-    f.add_argument("--lookahead", default="tuned", help="look-ahead settings: tuned, tuned_r1, tuned_open, tuned_open2 or JSON")
+    f.add_argument("--lookahead", default="tuned",
+                   help="look-ahead settings: tuned, tuned_r1, tuned_open, tuned_open2, tuned_value or JSON")
+    v = sub.add_parser("value")
+    v.add_argument("--games", type=int, default=3_000_000)
+    v.add_argument("--hours", type=float, default=2.0, help="time limit for playing the games")
     for name in ("retune", "opening"):
         sub.add_parser(name).add_argument("--games", type=int, default=16_384)
     sub.choices["opening"].add_argument("--round", type=int, default=1, choices=(1, 2))
@@ -156,6 +206,8 @@ def main() -> None:
             opening(args.games, args.round)
         elif args.cmd == "final":
             final(args.checkpoint, args.games, args.lookahead)
+        elif args.cmd == "value":
+            value(args.games, args.hours)
         else:
             distill(args.round, args.games, args.hours)
     except BaseException:

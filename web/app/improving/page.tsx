@@ -4,12 +4,12 @@ import Link from "next/link";
 import { Legend, LineChart, WinRateBars } from "@/components/charts";
 import { SUMMARY, finalStep, mainSteps } from "@/lib/data";
 import { botColor, botLabel, compact, fmtInt, pct } from "@/lib/theme";
-import type { DistillRun, ImprovementStep, LookaheadTuning, TrainingPhase } from "@/lib/types";
+import type { DistillRun, ImprovementStep, LookaheadTuning, TrainingPhase, ValueMetrics } from "@/lib/types";
 
 export const metadata: Metadata = {
   title: "Making it stronger",
   description:
-    "What happened after the first training run: a diagnosis, more training against the strongest strategies, a look-ahead before uncertain moves, re-tuning it, teaching the network from its own look-ahead, and a deeper look at the opening placements.",
+    "What happened after the first training run: a diagnosis, more training against the strongest strategies, a look-ahead before uncertain moves, re-tuning it, teaching the network from its own look-ahead, a deeper look at the opening placements, and a separate network to judge positions.",
 };
 
 const STEP_COLORS = { alone: "#e8a3ad", lookahead: "#d1495b", final: "#9e2235" };
@@ -58,9 +58,10 @@ export default function Improving() {
               <strong className="text-fg">{pct(base.win_rate)}</strong>.
             </>
           )}{" "}
-          Five changes followed: more training aimed at the opponents it was losing to, a look-ahead that imagines
+          Six changes followed: more training aimed at the opponents it was losing to, a look-ahead that imagines
           the next turns before an uncertain move, re-tuning that look-ahead (twice), teaching the network from the
-          look-ahead&apos;s own games, and a deeper look-ahead for the opening placements.
+          look-ahead&apos;s own games, a deeper look-ahead for the opening placements, and a separate network to
+          judge the positions the look-ahead imagines.
           {final && first && final !== first && (
             <>
               {" "}Together they take it to <strong className="text-fg">{pct(final.win_rate)}</strong> ({pts(final.win_rate - first.win_rate)}).
@@ -317,6 +318,8 @@ export default function Improving() {
 
       {s.lookahead_opening && <OpeningSection step={step} />}
 
+      {s.value_net && <ValueNetSection step={step} />}
+
       <section className="prose-body max-w-3xl">
         <h2 className="font-display text-2xl font-semibold">What the look-ahead is allowed to know</h2>
         <ul>
@@ -327,7 +330,11 @@ export default function Improving() {
           </li>
           <li>
             <strong>Its own judgement.</strong> The agent&apos;s moves inside the imagined futures come from its own
-            policy, and the score comes from its own value network, both learned in training.
+            policy, and the score from{" "}
+            {s.value_net && s.value_net.chosen !== "own"
+              ? "a separate value network trained on its own games (section 8)"
+              : "its own value network"}
+            : nothing about how to play is hand-written.
           </li>
           <li>
             <strong>A stand-in for opponents.</strong> In the imagined futures, every opponent is played by the
@@ -356,8 +363,8 @@ export default function Improving() {
         </ul>
         <p>
           The full results are on the <Link href="/results/">results page</Link>, and the code is in{" "}
-          <code>crates/catan-core/src/search.rs</code>, <code>python/catanbot/lookahead.py</code> and{" "}
-          <code>python/catanbot/distill.py</code>.
+          <code>crates/catan-core/src/search.rs</code>, <code>python/catanbot/lookahead.py</code>,{" "}
+          <code>python/catanbot/distill.py</code> and <code>python/catanbot/value.py</code>.
         </p>
       </section>
     </article>
@@ -953,6 +960,114 @@ function OpeningSection({ step }: { step: StepFn }) {
               {mid && mid !== after ? ` to ${pct(mid.win_rate)}` : ""} to <strong>{pct(after.win_rate)}</strong> (
               {pts(after.win_rate - before.win_rate)}), less than on the tuning games, as expected when the best of
               several rows is picked on them. A game takes {ms(after)} ms instead of {ms(before)}.
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** "turns 1-19" -> "Turns 1–19". */
+const stageLabel = (s: string) => (s.charAt(0).toUpperCase() + s.slice(1)).replace("-", "–");
+
+/** 3000000 -> "3 million", 14769998 -> "14.8 million". */
+const millions = (x: number) => `${Number((x / 1e6).toFixed(1))} million`;
+
+function ValueNetSection({ step }: { step: StepFn }) {
+  const v = SUMMARY.value_net!;
+  const gen = v.generation;
+  const chosen = v.nets.find((n) => n.key === v.chosen);
+  const big = v.nets.find((n) => n.size === "big");
+  const stages = v.baseline.stages.map((st) => st.stage);
+  const opening = stages[0];
+  const auc = (m: ValueMetrics, stage: string) => m.stages.find((x) => x.stage === stage)?.win_auc ?? NaN;
+  const before = step("distill_r1_opening2");
+  const after = step("distill_r1_value");
+  const ms = (x: { seconds: number; games: number }) => Math.round((1000 * x.seconds) / x.games);
+  const rows = [
+    { key: "own", label: "The network's own value head", weights: 0, m: v.baseline },
+    ...v.nets.map((n) => ({ key: n.key, label: n.label, weights: n.weights, m: n.best })),
+  ];
+  return (
+    <section>
+      <SectionTitle
+        title="8 · A separate network to judge positions"
+        sub="The look-ahead is only as good as the score at the end of each imagined future. That score came from the value head the network learned alongside its moves, and on held-out games it could hardly tell a winning start from a losing one."
+      />
+      <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr] lg:items-start">
+        <div className="card overflow-x-auto p-2 sm:p-4">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Scores the futures</th>
+                <th>Weights</th>
+                <th>Error</th>
+                {stages.map((st) => (
+                  <th key={st}>{stageLabel(st)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.key} className={r.key === v.chosen ? "font-semibold" : ""}>
+                  <td>
+                    {r.label}
+                    {r.key === v.chosen ? " (chosen)" : ""}
+                  </td>
+                  <td>{r.weights ? compact(r.weights) : "shared"}</td>
+                  <td>{r.m.value_mse.toFixed(4)}</td>
+                  {stages.map((st) => (
+                    <td key={st}>{pct(auc(r.m, st), 0)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="px-2 pb-1 pt-3 text-xs text-muted">
+            On {fmtInt(v.nets[0].validation_rows)} positions from games none of them trained on. Error: mean squared
+            difference between the predicted score and the result (+1 for a win, −1/3 for a loss). The stage columns
+            say how often a position from a game the agent went on to win is rated above one from a game it lost (50%
+            is guessing). Each network had {v.nets[0].epochs} passes over the data.
+          </p>
+        </div>
+        <div className="prose-body">
+          <p>
+            The published network played {millions(gen.games)} games on its own, without look-ahead (
+            {gen.hours.toFixed(1)} h). They gave {millions(gen.rows)} positions of the kind the look-ahead scores, its
+            first decision after the opponents have played and its opening placements, each labelled with who won and
+            every player&apos;s final points. At {pct(gen.explore, 0)} of its decisions it played a move sampled from
+            its policy instead of its favourite, so the positions also cover moves it wouldn&apos;t choose.
+          </p>
+          <p>
+            Each network learns to predict the winner and, as a side task, every player&apos;s final points.
+            {chosen?.bootstrap && chosen.lam != null && (
+              <>
+                {" "}For the chosen one, wherever the game went on for {chosen.horizon} more turns,{" "}
+                {pct(1 - chosen.lam, 0)} of the target is what the network above it in the table predicts at that
+                point: much less noisy early on than a single result.
+              </>
+            )}
+            {chosen && (
+              <>
+                {" "}It beats the old head at every stage, most of all early: it rates a winning opening above a losing
+                one {pct(auc(chosen.best, opening), 0)} of the time, against {pct(auc(v.baseline, opening), 0)}. That
+                is probably why looking four turns ahead helped the openings in section 7.
+              </>
+            )}
+            {big && chosen && big !== chosen && (
+              <>
+                {" "}A network with {Math.round(big.weights / chosen.weights)} times the weights, trained from scratch,
+                judged openings slightly better ({pct(auc(big.best, opening), 0)}) but was worse later in the game.
+              </>
+            )}
+          </p>
+          {before && after && (
+            <p>
+              On the evaluation games the agent goes from {pct(before.win_rate)} to <strong>{pct(after.win_rate)}</strong>{" "}
+              ({pts(after.win_rate - before.win_rate)}). A game takes {ms(after)} ms instead of {ms(before)}: the new
+              network only scores positions, so it is cheaper to run than the policy network, which also rates every
+              move.
             </p>
           )}
         </div>

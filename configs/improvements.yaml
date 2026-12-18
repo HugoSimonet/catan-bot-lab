@@ -70,6 +70,12 @@ steps:
     label: "+ 64 futures per opening spot"
     checkpoint: runs/distill_r1/checkpoints/latest.pt
     lookahead: tuned_open2
+  # `lookahead: tuned_value` = those settings, with the futures scored by the separate value network
+  # `overnight value` chose (results/value_net.json; catanbot.value).
+  - key: distill_r1_value
+    label: "+ a separate value network"
+    checkpoint: runs/distill_r1/checkpoints/latest.pt
+    lookahead: tuned_value
   # Ablation: round 1's games with soft targets (distill --tau 0.1). The value head learns the same, but the
   # network stays as decisive as phase 2b, so the look-ahead searches as many decisions as before (round 1's
   # network made it search twice as many). Same gain with look-ahead => the better value head is the cause.

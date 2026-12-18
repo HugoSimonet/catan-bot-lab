@@ -184,6 +184,8 @@ export interface Summary {
   lookahead_opening2?: LookaheadTuning;
   /** Learning from the look-ahead (expert iteration), one entry per trained network. */
   distill?: DistillRun[];
+  /** Separate value networks trained to score the look-ahead's futures (`overnight value`). */
+  value_net?: ValueNetSummary;
   style?: { metrics: { key: string; label: string; format?: "pct" | "num" }[]; rows: StyleRow[] };
 }
 
@@ -321,4 +323,50 @@ export interface DistillRun {
     searched_frac: number;
     changed_frac: number;
   }[];
+}
+
+/** Held-out value error (squared, against +1 win / −1/3 loss) and win AUC, overall and by game stage. */
+export interface ValueMetrics {
+  value_mse: number;
+  /** Chance that a position from a game the agent won is rated above one from a game it lost (0.5 = guessing). */
+  win_auc: number;
+  stages: { stage: string; value_mse: number; win_auc: number }[];
+}
+
+export interface ValueNet {
+  key: string;
+  label: string;
+  /** "base" (the policy network's size) or "big". */
+  size: string;
+  weights: number;
+  train_rows: number;
+  validation_rows: number;
+  epochs: number;
+  best_epoch: number;
+  /** Started from the policy network's weights (else from scratch). */
+  from_policy: boolean;
+  /** Part of each target is another value network's prediction `horizon` turns later (weight 1 − lam). */
+  bootstrap: boolean;
+  horizon: number | null;
+  lam: number | null;
+  hours: number;
+  best: ValueMetrics;
+}
+
+export interface ValueNetSummary {
+  /** Key of the network the look-ahead uses ("own" = the policy network's own value head). */
+  chosen: string;
+  /** Games played without look-ahead to record positions from. */
+  generation: {
+    checkpoint: string;
+    games: number;
+    rows: number;
+    win_rate: number;
+    hours: number;
+    explore: number;
+    keep: number;
+  };
+  /** The policy network's own value head on the same held-out positions. */
+  baseline: ValueMetrics;
+  nets: ValueNet[];
 }

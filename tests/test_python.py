@@ -392,3 +392,137 @@ def test_evaluation_resumes_after_an_interruption(tmp_path, monkeypatch):
     # Different settings start over.
     pipeline.evaluate_checkpoint("ckpt", 40, LookaheadConfig(turns=2), seed=5)
     assert len(calls) == 20
+
+
+def test_observations_fit_one_byte_exactly():
+    from catanbot.distill import _lineups
+    from catanbot.value import obs_scale, quantize
+
+    scale = obs_scale()
+    specs, lineups = _lineups(8)
+    env = CatanVecEnv(specs, lineups, seed=3)  # the policy's seat plays random legal moves
+    step = env.reset()
+    rng = np.random.default_rng(0)
+    seen = []
+    for _ in range(300):
+        seen.append(step.obs.copy())
+        legal = [np.nonzero(m)[0] for m in step.mask]
+        step = env.step(np.array([rng.choice(l) for l in legal]))
+    obs = np.concatenate(seen)
+    q = quantize(obs, scale)
+    assert q.dtype == np.uint8
+    # The same observations, up to float rounding (obs.rs adds some features up in fractions).
+    assert np.abs(q.astype(np.float32) / scale - obs).max() < 1e-6
+    with pytest.raises(ValueError):
+        quantize(obs + 0.3, scale)
+
+
+def test_win_auc():
+    from catanbot.value import win_auc
+
+    won = np.array([True, False, True, False])
+    assert win_auc(np.array([0.9, 0.1, 0.8, 0.2]), won) == 1.0
+    assert win_auc(np.array([0.1, 0.9, 0.2, 0.8]), won) == 0.0
+    assert win_auc(np.array([0.9, 0.8, 0.1, 0.2]), won) == 0.5
+
+
+def test_value_net_generates_trains_and_scores_futures(tmp_path, monkeypatch):
+    from catanbot import pipeline, value
+    from catanbot.lookahead import Lookahead, LookaheadConfig
+    from catanbot.model import GraphPolicyNet, GraphValueNet, load_policy
+    from catanbot.value import generate, init_from_policy, train
+
+    torch.manual_seed(0)
+    pol = GraphPolicyNet(hidden=32, blocks=1, ent=8, rounds=1)
+    init = tmp_path / "init.pt"
+    torch.save({"model": pol.state_dict(), "model_config": pol.config()}, init)
+    data = tmp_path / "data"
+    meta = generate(str(init), data, games=4, num_envs=4, keep=1.0, device="cpu", shard_rows=100)
+    assert meta["games"] >= 4 and meta["rows"] > 0
+    with np.load(next(data.glob("shard_*.npz"))) as d:
+        assert d["obs"].dtype == np.uint8 and set(np.unique(d["outcome"])) <= {0, 1, 2, 3, 4}
+        assert (d["vp"][d["outcome"] < 4].max(1) >= 10).all()  # somebody reached 10 points
+    with pytest.raises(SystemExit):
+        generate(str(init), data, games=8, num_envs=4, keep=0.5, device="cpu")
+
+    # Starting from a policy copies its encoder: the same global vector and intersection embeddings.
+    small = {"hidden": 32, "blocks": 1, "ent": 8, "rounds": 1, "head": 16}
+    vnet = GraphValueNet(**small)
+    assert "embed.0.weight" in init_from_policy(vnet, str(init))
+    obs = torch.rand(5, cb.OBS_SIZE)
+    with torch.no_grad():
+        for a, b in zip(vnet._encode(obs), pol._encode(obs)):
+            assert torch.allclose(a, b)
+
+    monkeypatch.setitem(value.SIZES, "tiny", small)
+    runs = []
+    for key, kw in (("ft", {"init": str(init)}), ("scratch", {})):
+        res = train(data, tmp_path / key, size="tiny", epochs=2, batch=32, val_every=2, device="cpu", **kw)
+        assert len(res["history"]) == 2
+        assert (tmp_path / key / "checkpoints" / "best.pt").exists()
+        runs.append((key, key, tmp_path / key))
+    v = load_policy(str(tmp_path / "ft" / "checkpoints" / "best.pt"))
+    assert isinstance(v, GraphValueNet)
+    with torch.no_grad():
+        values = v.value(obs)
+    assert ((values >= -1 / 3 - 1e-6) & (values <= 1 + 1e-6)).all()
+
+    # The chooser writes the look-ahead settings: the current ones, scored by the best network.
+    res = tmp_path / "results"
+    res.mkdir()
+    (res / "open2.json").write_text(json.dumps({"chosen": {"overrides": {"turns": 2, "setup_sims": 64}}}))
+    monkeypatch.setattr(pipeline, "TUNED", {"tuned_open2": res / "open2.json", "tuned_value": res / "value.json"})
+    monkeypatch.setattr(pipeline, "VALUE_NET", res / "value.json")
+    out = pipeline.choose_value_net(runs)
+    best = min(out["nets"], key=lambda r: r["best"]["value_mse"])
+    assert out["chosen"]["overrides"] == {"turns": 2, "setup_sims": 64, "value_net": best["path"]}
+    la_cfg = pipeline.tuned_lookahead("tuned_value")
+    assert la_cfg.value_net == best["path"] and la_cfg.setup_sims == 64
+    # TD-style targets from a value network, compared with the policy's own value head.
+    res = train(data, tmp_path / "td", size="tiny", epochs=1, batch=32, val_every=2, compare=str(init),
+                bootstrap=best["path"], horizon=4, device="cpu")
+    assert res["bootstrap"] == best["path"] and res["baseline"]["value_mse"] >= 0
+    # A network that doesn't beat the policy's own value head on the held-out games isn't used.
+    meta = json.loads((tmp_path / "td" / "value.json").read_text())
+    meta["baseline"]["value_mse"] = 0.0
+    (tmp_path / "td" / "value.json").write_text(json.dumps(meta))
+    out = pipeline.choose_value_net([("td", "td", tmp_path / "td"), *runs])
+    assert out["chosen"]["key"] == "own" and out["chosen"]["overrides"] == {"turns": 2, "setup_sims": 64}
+
+    # The look-ahead scores its futures with the value network.
+    n = 4
+    env = CatanVecEnv(["balanced"], [[policy_code(0), 0, 0, 0]] * n, seed=11)
+    la = Lookahead(pol.eval(), LookaheadConfig(k=3, sims=2, value_net=best["path"]), "cpu", seed=1)
+    assert isinstance(la.scorer, GraphValueNet)
+    scored = []
+    original = la.scorer.value
+    la.scorer.value = lambda o: scored.append(len(o)) or original(o)
+    step = env.reset()
+    for _ in range(10):
+        with torch.no_grad():
+            logits, _ = pol(torch.from_numpy(step.obs), torch.from_numpy(step.mask))
+        actions = la.choose(env._env, np.arange(n), logits, step.obs)
+        assert step.mask[np.arange(n), actions].all()
+        step = env.step(actions)
+    assert la.searched > 0 and sum(scored) > 0
+
+
+def test_bootstrap_targets_look_ahead_in_the_same_game():
+    from catanbot.value import _Batches, bootstrap_targets
+
+    class Fixed(torch.nn.Module):  # predicts "next player wins" for every position
+        def forward(self, obs, mask=None):
+            logits = torch.full((len(obs), 5), -30.0)
+            logits[:, 1] = 30.0
+            return logits, torch.zeros(len(obs), 4)
+
+    n = 5
+    d = {"obs": np.zeros((n, cb.OBS_SIZE), dtype=np.uint8), "vp": np.zeros((n, 4), dtype=np.int8),
+         "outcome": np.array([0, 0, 0, 3, 3], dtype=np.int8), "game": np.array([7, 7, 7, 8, 8], dtype=np.int32),
+         "turn": np.array([30, 0, 10, 5, 12], dtype=np.int16), "phase": np.zeros(n, dtype=np.int8)}
+    t = bootstrap_targets(d, Fixed(), _Batches("cpu"), horizon=20, lam=0.25)
+    # Game 7: turns 0 and 10 look ahead to turn 30; turn 30 has nothing later. Game 8 never reaches 20 turns later.
+    np.testing.assert_allclose(t[1], [0.25, 0.75, 0, 0, 0], atol=1e-6)
+    np.testing.assert_allclose(t[2], [0.25, 0.75, 0, 0, 0], atol=1e-6)
+    np.testing.assert_allclose(t[0], [1, 0, 0, 0, 0])
+    np.testing.assert_allclose(t[3:], [[0, 0, 0, 1, 0]] * 2)

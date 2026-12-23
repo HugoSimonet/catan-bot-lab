@@ -17,6 +17,16 @@ simulated in Rust (``catan_core::search``):
 Every candidate sees the same continuations (same re-dealt cards and dice).
 The move with the best average score is played, if it beats the policy's
 favourite by more than ``margin``; otherwise the policy's favourite is kept.
+
+Two extensions (plan #5, ``catan_core::tree``), both off by default:
+
+- ``tree``: the agent's later moves in each imagined future are picked by a
+  search tree (PUCT over the policy's probabilities and the scores found so
+  far) instead of always being the policy's favourite. Futures run in waves of
+  ``tree_wave`` per candidate, with the scores backed up between waves.
+- ``halving``: sequential halving at the root. After each round of ``sims``
+  futures per candidate, the better half of the candidates (always with the
+  policy's favourite) get ``sims`` more futures, so close calls get more.
 """
 
 from __future__ import annotations
@@ -76,6 +86,14 @@ class LookaheadConfig:
     #: A separate network that scores the imagined futures (a ``GraphValueNet`` checkpoint, see
     #: ``catanbot.value``) instead of the policy's own value head. None: the policy's value head.
     value_net: str | None = None
+    #: Tree search over the agent's later moves (see the module docstring): exploration weight of the
+    #: priors, how much an untried move counts below the node's average, futures per candidate per wave.
+    tree: bool = False
+    tree_c: float = 1.0
+    tree_fpu: float = 0.1
+    tree_wave: int = 8
+    #: Rounds of sequential halving at the root (0: every candidate gets ``sims`` futures).
+    halving: int = 0
 
     def label(self) -> str:
         return f"k{self.k}_s{self.sims}_t{self.threshold:g}_m{self.margin:g}"
@@ -93,7 +111,10 @@ def _forward(net: torch.nn.Module, obs: np.ndarray, mask: np.ndarray, device, ba
 
     ``net`` is a policy, or for values also a value network (anything with a ``value(obs)`` method).
     """
-    out = np.empty(len(obs), dtype=np.float32 if want == "value" else np.int64)
+    if want == "logits":
+        out = np.empty((len(obs), mask.shape[1]), dtype=np.float32)
+    else:
+        out = np.empty(len(obs), dtype=np.float32 if want == "value" else np.int64)
     value_only = want == "value" and hasattr(net, "value")
     for i in range(0, len(obs), batch):
         o = torch.from_numpy(obs[i:i + batch]).to(device, non_blocking=True)
@@ -102,7 +123,8 @@ def _forward(net: torch.nn.Module, obs: np.ndarray, mask: np.ndarray, device, ba
             continue
         m = torch.from_numpy(mask[i:i + batch]).to(device, non_blocking=True)
         logits, v = net(o, m)
-        out[i:i + batch] = (v.float() if want == "value" else logits.argmax(-1)).cpu().numpy()
+        res = {"value": lambda: v.float(), "action": lambda: logits.argmax(-1), "logits": lambda: logits.float()}
+        out[i:i + batch] = res[want]().cpu().numpy()
     return out
 
 
@@ -134,6 +156,8 @@ class Lookahead:
         self.searched = 0
         self.changed = 0
         self.decisions = 0
+        self.tree_nodes = 0
+        self.tree_priors = 0
 
     @torch.no_grad()
     def choose(self, raw_env, env_idx: np.ndarray, logits: torch.Tensor,
@@ -191,9 +215,11 @@ class Lookahead:
         if len(sel) == 0:
             return
         per = max(1, MAX_ROLLOUTS // (k * sims))
-        q = np.concatenate([self._values(raw_env, env_idx[sel[i:i + per]], cands[i:i + per], sims,
-                                         past_setup, turns) for i in range(0, len(sel), per)])
-        best = q.argmax(1)
+        parts = [self._values(raw_env, env_idx[sel[i:i + per]], cands[i:i + per], sims, past_setup, turns)
+                 for i in range(0, len(sel), per)]
+        q = np.concatenate([p[0] for p in parts])
+        # Candidates dropped by sequential halving can't be chosen (they had fewer futures).
+        best = np.where(np.concatenate([p[1] for p in parts]), q, -np.inf).argmax(1)
         gain = q[np.arange(len(sel)), best] - q[:, 0]
         switch = (best != 0) & (gain > c.margin)
         actions[sel] = np.where(switch, cands[np.arange(len(sel)), best], cands[:, 0])
@@ -204,11 +230,14 @@ class Lookahead:
         self.last_q[sel, :k] = np.where(np.isfinite(q), q, np.nan)
 
     def _values(self, raw_env, envs: np.ndarray, cands: np.ndarray, sims: int, past_setup: bool,
-                turns: int) -> np.ndarray:
-        """Average score of each candidate (``-inf`` for empty slots): ``[len(envs), k]``."""
+                turns: int) -> tuple[np.ndarray, np.ndarray]:
+        """Average score of each candidate (``-inf`` for empty slots), ``[len(envs), k]``, and which
+        candidates may be chosen (all of them unless sequential halving dropped some)."""
         c = self.cfg
         k = cands.shape[1]
         self.calls += 1
+        if c.tree or c.halving:
+            return self._tree_values(raw_env, envs, cands, sims, past_setup, turns)
         policy_opponents = c.opponent == "policy"
         actual = c.opponent == "actual"
         stand_in = "balanced" if policy_opponents or actual else c.opponent
@@ -237,9 +266,65 @@ class Lookahead:
         if len(slot):
             v = values_of(self.scorer, obs, mask, self.device, c.leaf_batch)
             np.add.at(total, slot, v)
-        return np.where(count > 0, total / np.maximum(count, 1), -np.inf).reshape(len(envs), k)
+        q = np.where(count > 0, total / np.maximum(count, 1), -np.inf).reshape(len(envs), k)
+        return q, np.isfinite(q)
+
+    def _tree_values(self, raw_env, envs: np.ndarray, cands: np.ndarray, sims: int, past_setup: bool,
+                     turns: int) -> tuple[np.ndarray, np.ndarray]:
+        """``_values`` with the tree search and/or sequential halving (``catan_core::tree``). Without
+        ``tree``, every node picks the policy's favourite: the futures of the plain look-ahead."""
+        c = self.cfg
+        if c.horizon != "turn" or c.opponent in ("policy", "actual"):
+            raise ValueError("the tree search and halving need horizon='turn' and stand-in bots as opponents")
+        k = cands.shape[1]
+        ts = raw_env.tree_search(envs.tolist(), cands.reshape(-1).tolist(), k, sims, c.opponent,
+                                 seed=self.seed * 1_000_003 + self.calls, win=c.win, loss=c.loss, max_own=c.max_own,
+                                 turns=turns, past_setup=past_setup, c_puct=c.tree_c if c.tree else 0.0,
+                                 fpu=c.tree_fpu if c.tree else 1e9)
+        alive = cands >= 0
+        wave = max(1, c.tree_wave) if c.tree else sims
+        j = 0
+        for rnd in range(1 + c.halving):
+            for j0 in range(j, j + sims, wave):
+                ts.start(alive.reshape(-1).tolist(), j0, min(j0 + wave, j + sims))
+                while True:
+                    ids, p_obs, p_mask = ts.pending()
+                    if len(ids) == 0:
+                        break
+                    ts.give_priors(ids.tolist(), _forward(self.net, p_obs, p_mask, self.device, c.leaf_batch, "logits"))
+                ids, l_obs, l_mask = ts.leaves()
+                if len(ids):
+                    ts.backup(ids.tolist(), values_of(self.scorer, l_obs, l_mask, self.device, c.leaf_batch).tolist())
+            j += sims
+            total, count = ts.totals()
+            q = np.where(count > 0, total / np.maximum(count, 1), -np.inf).reshape(len(envs), k)
+            if rnd < c.halving:
+                alive = halve(q, alive)
+        nodes, _, asked = ts.stats()
+        self.tree_nodes += nodes
+        self.tree_priors += asked
+        return q, alive
 
     def stats(self) -> dict:
-        return {"decisions": self.decisions, "searched": self.searched, "changed": self.changed,
-                "searched_frac": self.searched / max(self.decisions, 1),
-                "changed_frac": self.changed / max(self.decisions, 1)}
+        out = {"decisions": self.decisions, "searched": self.searched, "changed": self.changed,
+               "searched_frac": self.searched / max(self.decisions, 1),
+               "changed_frac": self.changed / max(self.decisions, 1)}
+        if self.tree_nodes:
+            out |= {"tree_nodes_per_search": self.tree_nodes / max(self.searched, 1),
+                    "tree_priors_per_search": self.tree_priors / max(self.searched, 1)}
+        return out
+
+
+def halve(q: np.ndarray, alive: np.ndarray) -> np.ndarray:
+    """One round of sequential halving: keep the policy's favourite (column 0) and the best of the other
+    candidates still in, so that half of them stay (at least two)."""
+    n = alive.sum(1)
+    others = np.where(alive, q, -np.inf)
+    others[:, 0] = -np.inf
+    order = np.argsort(-others, axis=1, kind="stable")
+    rank = np.empty_like(order)
+    rank[np.arange(len(q))[:, None], order] = np.arange(q.shape[1])
+    keep = np.maximum(2, -(-n // 2)) - 1
+    out = alive & (rank < keep[:, None])
+    out[:, 0] = alive[:, 0]
+    return out

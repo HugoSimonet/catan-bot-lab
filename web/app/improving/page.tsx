@@ -9,7 +9,7 @@ import type { DistillRun, ImprovementStep, LookaheadTuning, TrainingPhase, Value
 export const metadata: Metadata = {
   title: "Making it stronger",
   description:
-    "What happened after the first training run: a diagnosis, more training against the strongest strategies, a look-ahead before uncertain moves, re-tuning it, teaching the network from its own look-ahead, a deeper look at the opening placements, and a separate network to judge positions.",
+    "What happened after the first training run: a diagnosis, more training against the strongest strategies, a look-ahead before uncertain moves, re-tuning it, teaching the network from its own look-ahead, a deeper look at the opening placements, a separate network to judge positions, a bigger network, a deeper search and learning from it.",
 };
 
 const STEP_COLORS = { alone: "#e8a3ad", lookahead: "#d1495b", final: "#9e2235" };
@@ -33,6 +33,17 @@ export default function Improving() {
   const steps = mainSteps();
   const first = step("phase1");
   const final = finalStep();
+  // The published network on its own (the same checkpoint without look-ahead).
+  const finalAlone = steps.find((st) => st.checkpoint === final?.checkpoint && !hasLookahead(st)) ?? step("distill_r1");
+  const searchStep = step("search");
+  const valueStep = step("distill_r1_value");
+  const searchKept = !!searchStep && final === searchStep;
+  // Learning from that search (section 11): the best round with the search, and whether it is the published agent.
+  const expertBest = mainSteps()
+    .filter((st) => /^expert_r\d+_search$/.test(st.key))
+    .sort((a, b) => b.win_rate - a.win_rate)[0];
+  const expertKept = !!final && /^expert_r\d+_search$/.test(final.key);
+  const deeper = searchKept || expertKept;
   const base = imp?.baseline;
   const lav = s.lookahead_variants;
   // The look-ahead as first built (the diagram); the re-tuning is section 4.
@@ -58,13 +69,41 @@ export default function Improving() {
               <strong className="text-fg">{pct(base.win_rate)}</strong>.
             </>
           )}{" "}
-          Six changes followed: more training aimed at the opponents it was losing to, a look-ahead that imagines
-          the next turns before an uncertain move, re-tuning that look-ahead (twice), teaching the network from the
-          look-ahead&apos;s own games, a deeper look-ahead for the opening placements, and a separate network to
-          judge the positions the look-ahead imagines.
+          {expertKept ? "Eight" : searchKept ? "Seven" : "Six"} changes followed: more training aimed at the opponents
+          it was losing to, a look-ahead that imagines the next turns before an uncertain move, re-tuning that
+          look-ahead (twice), teaching the network from the look-ahead&apos;s own games, a deeper look-ahead for the
+          opening placements,{deeper ? " " : " and "}a separate network to judge the positions the look-ahead imagines
+          {expertKept
+            ? ", more imagined futures for its close calls, and teaching the network again, from that deeper search"
+            : searchKept
+              ? ", and more imagined futures for its close calls"
+              : ""}
+          .
           {final && first && final !== first && (
             <>
               {" "}Together they take it to <strong className="text-fg">{pct(final.win_rate)}</strong> ({pts(final.win_rate - first.win_rate)}).
+            </>
+          )}
+          {s.phase3 && " A bigger network was stronger on its own but weaker with the look-ahead."}
+          {searchStep && !deeper && valueStep && (
+            <>
+              {" "}More imagined futures for the look-ahead&apos;s close calls then won{" "}
+              <strong className="text-fg">{pct(searchStep.win_rate)}</strong> on the same games (
+              {pts(searchStep.win_rate - valueStep.win_rate)})
+              {expertBest ? ", and teaching the network from that deeper search won " : "."}
+              {expertBest && (
+                <>
+                  <strong className="text-fg">{pct(expertBest.win_rate)}</strong> (
+                  {pts(expertBest.win_rate - searchStep.win_rate)} more).
+                </>
+              )}
+            </>
+          )}
+          {searchStep && searchKept && expertBest && (
+            <>
+              {" "}Teaching the network from that deeper search then won{" "}
+              <strong className="text-fg">{pct(expertBest.win_rate)}</strong> on the same games (
+              {pts(expertBest.win_rate - searchStep.win_rate)}).
             </>
           )}
         </p>
@@ -320,6 +359,12 @@ export default function Improving() {
 
       {s.value_net && <ValueNetSection step={step} />}
 
+      {s.phase3 && <Phase3Section step={step} />}
+
+      {s.lookahead_search && <SearchSection step={step} />}
+
+      {s.expert && <ExpertSection step={step} />}
+
       <section className="prose-body max-w-3xl">
         <h2 className="font-display text-2xl font-semibold">What the look-ahead is allowed to know</h2>
         <ul>
@@ -351,11 +396,11 @@ export default function Improving() {
           <li>
             <strong>A cost.</strong> Games take longer, because hundreds of imagined turns are simulated in Rust and
             scored on the GPU for each uncertain move.
-            {final && hasLookahead(final) && step("distill_r1") && (
+            {final && hasLookahead(final) && finalAlone && (
               <>
                 {" "}With 512 games in parallel, a game with the published agent takes about{" "}
                 {Math.round((1000 * final.seconds) / final.games)} ms with look-ahead instead of{" "}
-                {((1000 * step("distill_r1")!.seconds) / step("distill_r1")!.games).toFixed(1)} ms for its network
+                {((1000 * finalAlone.seconds) / finalAlone.games).toFixed(1)} ms for its network
                 alone: still a fraction of a second per game.
               </>
             )}
@@ -726,7 +771,7 @@ function DistillSection({ step, runs }: { step: StepFn; runs: DistillRun[] }) {
               look-ahead searched {pct(searched("distill_r2_tuned") ?? 0, 0)} of decisions and won{" "}
               {pct(step("distill_r2_tuned")!.win_rate)}, less than round 1. Probably, with only {sims} imagined futures
               per move, searching almost every decision lets more moves win on lucky futures. Round 1&apos;s network
-              is the published agent.
+              was kept, and the next sections build on it.
             </p>
           )}
         </div>
@@ -1033,7 +1078,7 @@ function ValueNetSection({ step }: { step: StepFn }) {
         </div>
         <div className="prose-body">
           <p>
-            The published network played {millions(gen.games)} games on its own, without look-ahead (
+            Section 5&apos;s network played {millions(gen.games)} games on its own, without look-ahead (
             {gen.hours.toFixed(1)} h). They gave {millions(gen.rows)} positions of the kind the look-ahead scores, its
             first decision after the opponents have played and its opening placements, each labelled with who won and
             every player&apos;s final points. At {pct(gen.explore, 0)} of its decisions it played a move sampled from
@@ -1068,6 +1113,456 @@ function ValueNetSection({ step }: { step: StepFn }) {
               ({pts(after.win_rate - before.win_rate)}). A game takes {ms(after)} ms instead of {ms(before)}: the new
               network only scores positions, so it is cheaper to run than the policy network, which also rates every
               move.
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Phase3Section({ step }: { step: StepFn }) {
+  const p = SUMMARY.phase3!;
+  const g = p.grow;
+  const ppo = p.ppo;
+  const pub = step("distill_r1");
+  const pubLa = step("distill_r1_value");
+  const big = step("big");
+  const p3 = step("phase3");
+  const p3La = step("phase3_value");
+  const ms = (x: { seconds: number; games: number }) => Math.round((1000 * x.seconds) / x.games);
+  const minPrior = pubLa?.lookahead.min_prior;
+  const rows = [
+    { key: "pub", label: "Section 5's network", weights: g.teacher_weights, alone: pub, la: pubLa },
+    { key: "big", label: "Bigger copy", weights: g.weights, alone: big, la: undefined },
+    { key: "p3", label: `+ ${fmtInt(ppo?.updates ?? 0)} updates`, weights: g.weights, alone: p3, la: p3La },
+  ];
+  const table = ppo?.eval_tables[0];
+  const key = table?.join("_");
+  const curve = key
+    ? (ppo?.curve ?? [])
+        .filter((c) => c.eval[key])
+        .map((c) => ({ x: c.update, y: c.eval[key].win_rate, lo: c.eval[key].ci_low, hi: c.eval[key].ci_high }))
+    : [];
+  return (
+    <section>
+      <SectionTitle
+        title="9 · A bigger network"
+        sub={`Each training phase gained less than the one before, which can mean the network has run out of room. So it was copied into one ${
+          g.teacher_weights ? Math.round(g.weights / g.teacher_weights) : 5
+        } times bigger and trained further. On its own it got stronger; with the look-ahead, weaker.`}
+      />
+      <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr] lg:items-start">
+        <div className="flex flex-col gap-4">
+          <div className="card overflow-x-auto p-2 sm:p-4">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Network</th>
+                  <th>Weights</th>
+                  <th>Alone</th>
+                  <th>With look-ahead</th>
+                  <th>Decisions searched</th>
+                  <th>Moves changed</th>
+                  <th>Time per game</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.key} className={r.key === "pub" ? "font-semibold" : ""}>
+                    <td>{r.label}</td>
+                    <td>{r.weights ? compact(r.weights) : "–"}</td>
+                    <td>{r.alone ? pct(r.alone.win_rate) : "–"}</td>
+                    <td>{r.la ? pct(r.la.win_rate) : "–"}</td>
+                    <td>{r.la?.lookahead.searched_frac != null ? pct(r.la.lookahead.searched_frac, 0) : "–"}</td>
+                    <td>{r.la?.lookahead.changed_frac != null ? pct(r.la.lookahead.changed_frac, 1) : "–"}</td>
+                    <td>{r.la ? `${ms(r.la)} ms` : "–"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="px-2 pb-1 pt-3 text-xs text-muted">
+              Evaluation games, with the look-ahead of section 8. &quot;Decisions searched&quot;: share of
+              the agent&apos;s decisions the look-ahead examined; &quot;moves changed&quot;: share where it overrode
+              the policy. The bigger network was not measured with look-ahead before its extra training.
+            </p>
+          </div>
+          {ppo && table && curve.length > 1 && (
+            <div className="card p-4 sm:p-6">
+              <h3 className="font-semibold">Evaluation win rate during the extra training</h3>
+              <p className="mt-1 text-sm text-muted">
+                Network alone, vs {table.map(botLabel).join(", ")}; {fmtInt(ppo.eval_games)} games every 100 updates
+                on fixed seeds (not the evaluation games above).
+              </p>
+              <div className="mt-3">
+                <LineChart
+                  series={[{ name: "Bigger network", color: STEP_COLORS.alone, points: curve }]}
+                  xLabel="update"
+                  yLabel="win rate"
+                  xFormat={(v) => fmtInt(v)}
+                  height={240}
+                  markers
+                />
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="prose-body">
+          <p>
+            Training a bigger network from scratch would throw away everything learned so far, so it first learned
+            to copy section 5&apos;s network ({compact(g.games)} games, {g.hours.toFixed(1)} h). The smaller network
+            played the first {pct(g.student_from, 0)} of them; after that the bigger one played, and the smaller
+            one said what it would have done, so it also learned positions its own mistakes lead to. It picks the
+            smaller network&apos;s move {pct(g.final.agree, 0)} of the time on positions it never trained on
+            {big && pub && (
+              <>
+                {" "}and wins {pct(big.win_rate)} on its own, against {pct(pub.win_rate)}: the same player in a bigger
+                network
+              </>
+            )}
+            .
+          </p>
+          {ppo && p3 && (
+            <p>
+              Then {fmtInt(ppo.updates)} more PPO updates with the phase-2b recipe of section 2 (
+              {ppo.hours.toFixed(1)} h). On the training checks the win rate first fell, then climbed back (chart).
+              On the evaluation games the result wins <strong>{pct(p3.win_rate)}</strong> on its own
+              {pub && big && (
+                <>
+                  {" "}({pts(p3.win_rate - pub.win_rate)} over section 5&apos;s network, {pts(p3.win_rate - big.win_rate)}{" "}
+                  over the bigger copy before training)
+                </>
+              )}
+              : the strongest network so far, by a little.
+            </p>
+          )}
+          {ppo && p3La && pubLa && (
+            <p>
+              With the look-ahead it wins {pct(p3La.win_rate)}, {pts(p3La.win_rate - pubLa.win_rate).replace("−", "")}{" "}
+              less than the smaller network with the same look-ahead (section 8). Training made its policy more
+              certain: its entropy fell from{" "}
+              {ppo.entropy_start.toFixed(2)} to {ppo.entropy_end.toFixed(2)}. The look-ahead only examines a decision
+              when at least two moves have a {minPrior != null ? pct(minPrior, 1) : "small"} chance or more, so it
+              examined {pct(p3La.lookahead.searched_frac ?? 0, 0)} of the decisions instead of{" "}
+              {pct(pubLa.lookahead.searched_frac ?? 0, 0)}. Where the network is confidently wrong, the look-ahead no
+              longer gets a say, and each game still takes longer, because every network call is bigger. Section 5
+              found the same thing from the other side: the look-ahead gains most from a network whose shortlist holds
+              the moves it prefers, not from one that is stronger on its own. The smaller network was kept.
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SearchSection({ step }: { step: StepFn }) {
+  const t = SUMMARY.lookahead_search!;
+  const base = t.variants.find((x) => x.key === "base") ?? t.variants[0];
+  const halving = t.variants.find((x) => x.key === "halving");
+  const tree = t.variants.find((x) => x.key === "tree");
+  const ms = (x: { seconds: number; games: number }) => Math.round((1000 * x.seconds) / x.games);
+  const before = step("distill_r1_value");
+  const after = step("search");
+  // The published agent: this step, section 8's (before it), or a later network with this search (section 11).
+  const final = finalStep();
+  const laterNet = !!final && final !== after && /^expert_r\d+_search$/.test(final.key);
+  const sims = before?.lookahead?.sims ?? 16;
+  return (
+    <section>
+      <SectionTitle
+        title="10 · A deeper search"
+        sub={`Two ways to make the look-ahead itself search harder, each on top of the settings of section 8. ${fmtInt(base.games)} tuning games per row, against ${t.table.map(botLabel).join(", ")}.`}
+      />
+      <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr] lg:items-start">
+        <div className="card overflow-x-auto p-2 sm:p-4">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Search</th>
+                <th>Win rate</th>
+                <th>vs before</th>
+                <th>Moves changed</th>
+                <th>Per game</th>
+              </tr>
+            </thead>
+            <tbody>
+              {t.variants.map((x) => (
+                <tr key={x.key} className={x.key === t.chosen.key ? "font-semibold" : ""}>
+                  <td>
+                    {x.key === base.key ? "Current settings" : x.label}
+                    {x.key === t.chosen.key && x.key !== base.key ? " (chosen)" : ""}
+                  </td>
+                  <td>{pct(x.win_rate, 1)}</td>
+                  <td>{x.key === base.key ? "–" : pts(x.win_rate - base.win_rate)}</td>
+                  <td>{x.changed_frac != null ? pct(x.changed_frac, 1) : "–"}</td>
+                  <td>{ms(x)} ms</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="px-2 pb-1 pt-3 text-xs text-muted">
+            The same games for every row (95% intervals about ±0.8 points; the comparison between rows is tighter).
+            &quot;Moves changed&quot;: share of the agent&apos;s decisions where the look-ahead overrode the network.
+          </p>
+        </div>
+        <div className="prose-body">
+          {halving && (
+            <p>
+              <strong>Twice the futures for close calls</strong> (sequential halving): after the usual {sims} imagined
+              futures per candidate, the network&apos;s favourite and the better half of the other candidates get{" "}
+              {sims} more, and the move is chosen among them. It changed fewer moves (
+              {pct(halving.changed_frac ?? 0, 1)} of decisions instead of {pct(base.changed_frac ?? 0, 1)}) and still
+              gained {pts(halving.win_rate - base.win_rate)}. With {sims} futures, some overrides came from a candidate that
+              happened to draw lucky dice; a second look catches many of them.
+            </p>
+          )}
+          {tree && (
+            <p>
+              <strong>A tree search over its later moves</strong> did nothing ({pts(tree.win_rate - base.win_rate)}).
+              In the imagined futures, the agent&apos;s own later moves were always the network&apos;s favourite. The
+              tree search tries others too, picked as in AlphaZero from the network&apos;s probabilities and the
+              scores found so far, and every future that reaches a position shares one network call for it. It took{" "}
+              {(tree.seconds / base.seconds).toFixed(2)} times as long. Probably, two turns ahead, the agent makes few
+              later decisions and the favourite is usually right there, so trying others mostly adds noise.
+            </p>
+          )}
+          {before && after && (
+            <p>
+              On the evaluation games, halving takes the agent from {pct(before.win_rate)} to{" "}
+              <strong>{pct(after.win_rate)}</strong> ({pts(after.win_rate - before.win_rate)}
+              {after.ci_low > before.ci_high ? "; the confidence intervals separate" : ""}). A game takes {ms(after)} ms
+              instead of {ms(before)}.
+              {final === before && " The ten-table results on the results page were played with the settings of section 8."}
+              {laterNet && " The published agent plays with this search, with the network of section 11."}
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ExpertSection({ step }: { step: StepFn }) {
+  const runs = SUMMARY.expert!;
+  const ms = (x: { seconds: number; games: number }) => Math.round((1000 * x.seconds) / x.games);
+  const pub = step("distill_r1");
+  const pubSearch = step("search");
+  const rounds = runs
+    .map((r) => {
+      const n = Number(r.key.replace("expert_r", ""));
+      return { run: r, n, alone: step(`expert_r${n}`), search: step(`expert_r${n}_search`) };
+    })
+    .filter((r) => r.search)
+    .sort((a, b) => a.n - b.n);
+  const r1 = rounds[0];
+  if (!r1 || !pubSearch) return null;
+  const rows = [
+    { key: "pub", label: "Section 5's network", alone: pub, search: pubSearch },
+    ...rounds.map((r) => ({ key: r.run.key, label: `After round ${r.n}`, alone: r.alone, search: r.search })),
+  ];
+  const best = [...rounds].sort((a, b) => b.search!.win_rate - a.search!.win_rate)[0];
+  const kept = rounds.some((r) => r.search === finalStep());
+  // When a round is published: whether the rounds stopped for diminishing returns, and the ten-table result.
+  const last = rounds[rounds.length - 1];
+  const prevOf = (r: (typeof rounds)[number]) => rounds.find((x) => x.n === r.n - 1)?.search ?? pubSearch;
+  const firstGain = r1.search!.win_rate - pubSearch.win_rate;
+  const lastGain = last.search!.win_rate - prevOf(last).win_rate;
+  const evalRows = SUMMARY.evaluation ?? [];
+  const evalMean = evalRows.length ? evalRows.reduce((a, e) => a + e.win_rate, 0) / evalRows.length : null;
+  const evalMin = evalRows.length ? Math.min(...evalRows.map((e) => e.win_rate)) : null;
+  const gen = r1.run.generation[0];
+  const train = r1.run.history[r1.run.history.length - 1];
+  // Each round's networks before and after training, on held-out decisions of that round's own games.
+  const shapes = rounds
+    .map((r) => {
+      const sh = r.run.policy_shape;
+      const b = sh?.nets.find((x) => x.key === "before");
+      const a = sh?.nets.find((x) => x.key === "after");
+      return sh && b && a ? { n: r.n, shape: sh, before: b, after: a } : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => !!x);
+  const shape = shapes.find((x) => x.n === r1.n)?.shape;
+  const before = shapes.find((x) => x.n === r1.n)?.before;
+  const after = shapes.find((x) => x.n === r1.n)?.after;
+  // The strongest network without any look-ahead, to say when a round's network becomes it.
+  const bestAlone = [...mainSteps()].filter((st) => !hasLookahead(st)).sort((a, b) => b.win_rate - a.win_rate)[0];
+  const apart = (a: ImprovementStep, b: ImprovementStep) => {
+    const gap = a.ci_low - b.ci_high;
+    return gap > 0.01 ? "; the confidence intervals are far apart" : gap > 0 ? "; the confidence intervals separate" : "";
+  };
+  const sims = pubSearch.lookahead?.sims ?? 16;
+  const lastSeat = r1.search!.seat_win_rate?.[3];
+  const shapeRows: { label: string; fmt: (x: NonNullable<typeof before>) => string }[] = [
+    { label: "Its favourite is the search's choice", fmt: (x) => pct(x.agree, 1) },
+    { label: "... where the search overrode the old favourite", fmt: (x) => pct(x.agree_changed, 1) },
+    { label: "Chance it gives the move the search switched to", fmt: (x) => pct(x.p_choice_changed, 1) },
+    {
+      label: `Moves with a ${shape ? pct(shape.min_prior, 1) : "0.5%"} chance or more`,
+      fmt: (x) => x.candidates.toFixed(2),
+    },
+    { label: "Entropy (spread of its choices)", fmt: (x) => x.entropy.toFixed(2) },
+  ];
+  return (
+    <section>
+      <SectionTitle
+        title="11 · Learning from the deeper search"
+        sub={`Section 5 again, with the search of section 10: the network plays ${compact(gen.games)} games with that search, then learns to pick the moves it picked.`}
+      />
+      <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr] lg:items-start">
+        <div className="flex flex-col gap-4">
+          <div className="card overflow-x-auto p-2 sm:p-4">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Network</th>
+                  <th>Alone</th>
+                  <th>With the search</th>
+                  <th>Decisions searched</th>
+                  <th>Moves changed</th>
+                  <th>Time per game</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.key} className={r.search === best.search ? "font-semibold" : ""}>
+                    <td>{r.label}</td>
+                    <td>{r.alone ? pct(r.alone.win_rate) : "–"}</td>
+                    <td>{r.search ? pct(r.search.win_rate) : "–"}</td>
+                    <td>{r.search?.lookahead.searched_frac != null ? pct(r.search.lookahead.searched_frac, 0) : "–"}</td>
+                    <td>{r.search?.lookahead.changed_frac != null ? pct(r.search.lookahead.changed_frac, 1) : "–"}</td>
+                    <td>{r.search ? `${ms(r.search)} ms` : "–"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="px-2 pb-1 pt-3 text-xs text-muted">
+              Evaluation games, with the search of section 10. &quot;Decisions searched&quot;: share of the
+              agent&apos;s decisions the look-ahead examined; &quot;moves changed&quot;: share where it overrode the
+              network.
+            </p>
+          </div>
+          {shapes.length > 0 && (
+            <div className="card overflow-x-auto p-2 sm:p-4">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>On decisions it never trained on</th>
+                    {shapes.map((x) => (
+                      <th key={x.n}>Round {x.n}: before → after</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {shapeRows.map((r) => (
+                    <tr key={r.label}>
+                      <td>{r.label}</td>
+                      {shapes.map((x) => (
+                        <td key={x.n}>
+                          {r.fmt(x.before)} → {r.fmt(x.after)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="px-2 pb-1 pt-3 text-xs text-muted">
+                Each round on held-out games of its own:{" "}
+                {shapes
+                  .map(
+                    (x) =>
+                      `round ${x.n}, ${fmtInt(x.shape.searched)} decisions the search examined, overriding the network's favourite on ${pct(x.shape.changed / x.shape.searched, 0)}`,
+                  )
+                  .join("; ")}
+                .
+              </p>
+            </div>
+          )}
+        </div>
+        <div className="prose-body">
+          <p>
+            Section 5&apos;s network played {fmtInt(gen.games)} games with the search of section 10 against all ten
+            tables ({gen.hours.toFixed(1)} h). Every decision the search examined was recorded with the move it
+            chose: {compact(gen.searched_rows)} of them. Then the network learned to pick those moves, while keeping
+            its old choices elsewhere, as in section 5 ({r1.run.epochs} passes, {Math.round(train.minutes ?? 0)}{" "}
+            minutes). Unlike section 5&apos;s second round, each round learns from its own games only.
+          </p>
+          {pub && r1.alone && (
+            <p>
+              With the search it wins <strong>{pct(r1.search!.win_rate)}</strong>, against {pct(pubSearch.win_rate)}{" "}
+              for section 5&apos;s network ({pts(r1.search!.win_rate - pubSearch.win_rate)}
+              {apart(r1.search!, pubSearch)}): the biggest step since the look-ahead itself.
+              {lastSeat != null && lastSeat > 0.5 && (
+                <>
+                  {" "}Even in the last seat, which places its first settlement last, it now wins {pct(lastSeat)} of its
+                  games.
+                </>
+              )}{" "}
+              On its own the network barely changed ({pct(r1.alone.win_rate)} against {pct(pub.win_rate)}).
+            </p>
+          )}
+          {before && after && (
+            <p>
+              It did not learn to predict the search. Its favourite move is the search&apos;s choice less often than
+              before ({pct(after.agree, 1)} against {pct(before.agree, 1)}): where the search overrode it, the
+              network can rarely tell in advance. Instead it spreads its probability. The moves the search switched
+              to get a {pct(after.p_choice_changed, 0)} chance on average instead of {pct(before.p_choice_changed, 0)}
+              , and more moves pass the look-ahead&apos;s threshold. So the search examines{" "}
+              {pct(r1.search!.lookahead.searched_frac ?? 0, 0)} of the decisions instead of{" "}
+              {pct(pubSearch.lookahead.searched_frac ?? 0, 0)}, compares more candidates with its {sims} futures each,
+              and finds more moves worth changing. Section 5&apos;s first round worked the same way, and section 9
+              showed the reverse: a more certain network leaves the look-ahead less to do.
+            </p>
+          )}
+          {rounds.slice(1).map((r) => {
+            const prev = rounds.find((x) => x.n === r.n - 1) ?? r1;
+            const g = r.run.generation[0];
+            const sh = shapes.find((x) => x.n === r.n);
+            const sr = r.search!;
+            const ps = prev.search!;
+            return (
+              <p key={r.run.key}>
+                Round {r.n} repeated this from round {prev.n}&apos;s network, on {fmtInt(g.games)} new games of its own
+                ({g.hours.toFixed(1)} h). With the search it wins <strong>{pct(sr.win_rate)}</strong> (
+                {pts(sr.win_rate - ps.win_rate)}
+                {apart(sr, ps)})
+                {sr.win_rate - ps.win_rate < r1.search!.win_rate - pubSearch.win_rate ? ", a smaller step than round 1" : ""}
+                .
+                {sh && (
+                  <>
+                    {" "}Its probabilities spread again ({sh.before.candidates.toFixed(1)} moves above the threshold
+                    before, {sh.after.candidates.toFixed(1)} after), so the search examines{" "}
+                    {pct(sr.lookahead.searched_frac ?? 0, 0)} of the decisions and a game takes {ms(sr)} ms instead of{" "}
+                    {ms(ps)}.
+                  </>
+                )}
+                {r.alone && r.alone === bestAlone && (
+                  <> On its own it is now the strongest network so far ({pct(r.alone.win_rate)}).</>
+                )}
+              </p>
+            );
+          })}
+          {rounds.length === 1 && (
+            <p>Round 2 repeats this from round 1&apos;s network, on new games.</p>
+          )}
+          {kept && last && last.n > 1 && lastGain < firstGain && (
+            <p>
+              The rounds stop there: each one gained less than the one before, and each made the search examine more
+              decisions, so games got slower ({ms(pubSearch)} ms before round 1, {ms(last.search!)} ms after round{" "}
+              {last.n}).
+            </p>
+          )}
+          {kept && evalMean != null && (
+            <p>
+              Round {best.n}&apos;s network, with this search, is the published agent. On all ten tables of the{" "}
+              <Link href="/results/">results page</Link> it wins <strong>{pct(evalMean)}</strong> of its games on
+              average{evalMin != null && evalMin > 0.5 ? `, and more than half at every table (${pct(evalMin)} at its hardest)` : ""}.
+            </p>
+          )}
+          {!kept && (
+            <p className="text-sm text-muted">
+              The ten-table results on the results page were played with the network and settings of section 8;
+              round {best.n}&apos;s network, with the search, will be evaluated there next.
             </p>
           )}
         </div>

@@ -1,0 +1,15 @@
+{
+ "checkpoint": "runs/big/checkpoints/latest.pt",
+ "eval": {
+  "balanced_ows_road_builder": {
+   "win_rate": 0.32080078125,
+   "ci_low": 0.30093587208562345,
+   "ci_high": 0.3413367087997625
+  },
+  "dev_rush_port_master_balanced": {
+   "win_rate": 0.3154296875,
+   "ci_low": 0.29566541355110343,
+   "ci_high": 0.3358850921019645
+  }
+ }
+}

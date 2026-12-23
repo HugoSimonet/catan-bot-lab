@@ -17,8 +17,8 @@ early on, and after that only for winning.
 | **Engine** | Rust, full 4-player base game (bank and harbour trades), **~43,000 random games/s** and **~9,700 strategy-bot games/s** on a 6-core desktop |
 | **Strategies** | Ore-Wheat-Sheep, Road Builder, Dev-Card Rush, Port Master and Balanced, as one parameterised heuristic bot |
 | **Simulation** | Seat rotation + common random numbers + Wilson confidence intervals; **2,000,000-game** headline tournament |
-| **Learning** | PPO with action masking and a graph network over the board, per-seat GAE, curriculum then league with prioritised fictitious self-play, then focused second phases, fine-tuning on its own look-ahead's games, and a separate value network trained on 3 million of its games (PyTorch, one GTX 1660 Ti) |
-| **Look-ahead** | Decision-time search: each plausible move is played two turns ahead in imagined futures (hidden cards re-dealt, dice re-seeded) and scored by the value network, with a bigger search for the opening settlements; simulated in Rust |
+| **Learning** | PPO with action masking and a graph network over the board, per-seat GAE, curriculum then league with prioritised fictitious self-play, then focused second phases, fine-tuning on its own look-ahead's games (expert iteration, three rounds), and a separate value network trained on 3 million of its games (PyTorch, one GTX 1660 Ti) |
+| **Look-ahead** | Decision-time search: each plausible move is played two turns ahead in imagined futures (hidden cards re-dealt, dice re-seeded) and scored by the value network, with a second batch of futures for close calls and a bigger search for the opening settlements; simulated in Rust |
 | **Website** | Static Next.js site with an interactive replay viewer, deployed on Vercel ([live](https://catan-bot-lab.vercel.app), source in `web/`) |
 
 ## Results
@@ -53,15 +53,17 @@ Coordinate-ascent tuning (about 8 million games) with each strategy's resource p
 
 ### The learning agent
 
-Three training phases on one GTX 1660 Ti, then fine-tuning on its own look-ahead's games and a separate value
-network:
+Three training phases on one GTX 1660 Ti, then fine-tuning on its own look-ahead's games, a separate value
+network, and two more rounds of fine-tuning:
 - 8,000 PPO updates: 262 million decisions over 2.6 million games, 16 hours;
 - 3,000 updates focused on the strategy bots it was losing to (phase 2): 197 million decisions over 2.1 million
   games, 8 hours;
 - 3,000 more of the same at a lower learning rate (phase 2b): 197 million decisions over 2.0 million games, 8 hours;
 - fine-tuning on 200,000 games played with the look-ahead (4.3 hours to play them, 13 minutes to train);
 - a separate value network for the look-ahead, trained on 14.8 million positions from 3 million games the agent
-  played on its own (1.3 hours to play them, under an hour to train).
+  played on its own (1.3 hours to play them, under an hour to train);
+- two more rounds of fine-tuning on games played with a deeper look-ahead: 60,000 games, then 46,478 (5 hours
+  each to play them, 7 and 6 minutes to train).
 
 At play time it also looks ahead before uncertain moves. Each step below plays the same 40,448 games against
 the three strongest tuned strategies, all seats rotated, on seeds no setting was ever tuned on:
@@ -82,13 +84,21 @@ the three strongest tuned strategies, all seats rotated, on seeds no setting was
 | + opening settlements scored four turns ahead | 45.6% | 45.1–46.1% |
 | + 64 imagined futures per opening spot | 45.9% | 45.5–46.4% |
 | **+ a separate value network** | **49.4%** | 48.9–49.9% |
+| A 5x bigger copy of the network, then 2,000 more PPO updates | 33.6% | 33.1–34.0% |
+| The bigger network + look-ahead | 47.6% | 47.1–48.1% |
+| Back to the smaller network + more futures for close calls | 50.9% | 50.4–51.4% |
+| Learned from that deeper search | 33.2% | 32.8–33.7% |
+| Learned from that deeper search + the deeper search | 55.2% | 54.7–55.7% |
+| A second round of learning from it | 34.2% | 33.7–34.6% |
+| **A second round + the deeper search** | **56.7%** | 56.3–57.2% |
 | *Balanced in the agent's seat* | *28.9%* | *28.5–29.4%* |
 
 **It beats the best strategy at every table.** In the final agent's games against the top three, the bots win
-18.6% (Balanced), 18.5% (Ore-Wheat-Sheep) and 13.4% (Road Builder). The tuned Balanced bot, put in the agent's
+15.4% (Balanced), 17.0% (Ore-Wheat-Sheep) and 10.9% (Road Builder). The tuned Balanced bot, put in the agent's
 seat against the same opponents, wins 28.9%. Across all ten tables of three strategies, the final agent averages
-51.0% against 34.7% for Balanced in its seat (the first agent averaged 26.0%). It is ahead at all ten tables
-with non-overlapping confidence intervals, and wins more than half its games at five of them.
+57.8% against 34.7% for Balanced in its seat (the first agent averaged 26.0%). It is ahead at all ten tables
+with non-overlapping confidence intervals, and wins more than half its games at every one of them (52.9% at the
+hardest, 65.5% at the easiest).
 
 **What made the difference** ([full story](https://catan-bot-lab.vercel.app/improving/)):
 
@@ -109,7 +119,7 @@ with non-overlapping confidence intervals, and wins more than half its games at 
   after). Instead it began to give weight to the moves the look-ahead tends to prefer, so the look-ahead
   searched 64% of decisions instead of 30%. A side test with soft targets learned the same value head but kept
   the old choices, and gained nothing (39.8%). A second round pushed the search to 86% of decisions and lost 1.4
-  points, so round 1 is the published agent.
+  points, so round 1 was kept.
 - **Re-tuning it again.** Round 1's network made the look-ahead override it on 28% of all decisions, mostly close
   calls that 16 imagined futures can't separate. Switching only when another move scores clearly better (by 0.02,
   about 1.5 points of winning chance) halves the overrides and adds 2.0 points (43.1% to 45.1%). Three turns ahead
@@ -127,17 +137,40 @@ with non-overlapping confidence intervals, and wins more than half its games at 
   positions, with half of each target taken from a first version's prediction 20 turns later, gets 61% and is
   better at every stage of the game. Scoring the futures with it adds 3.5 points (45.9% to 49.4%), and games are
   7% faster. A network with four times the weights, trained from scratch, did no better.
+- **A bigger network (not kept).** Each training phase gained less than the last, so the network was copied into
+  one five times bigger (8.9M weights), which then trained for 2,000 more PPO updates (7.5 hours). On its own it
+  is the strongest network so far (33.6%, +1.1 points), but with the look-ahead it wins 47.6%, 1.8 points less.
+  Training made its policy more certain, so the look-ahead found two plausible moves, and searched, on 45% of
+  decisions instead of 64%: where it is confidently wrong, the look-ahead no longer gets a say. The smaller
+  network was kept.
+- **A deeper search.** Two ways to make the look-ahead search harder were tried on the tuning games. With
+  sequential halving, after 16 imagined futures per candidate, the network's favourite and the better half of
+  the others get 16 more. It changes fewer moves (11.8% of decisions instead of 14.0%), since many overrides
+  came from a candidate that drew lucky futures, and adds 1.5 points on the evaluation games (49.4% to 50.9%)
+  for 1.6 times the time per game. Searching the agent's own later moves inside the imagined futures (a tree
+  search), instead of playing its network's favourite, did no better (49.3% against 49.4%). The published
+  agent uses halving.
+- **Learning from the deeper search.** The network played 60,000 games with that search and learned
+  to pick the moves it picked, as in the first round of learning from the look-ahead. With the search it wins
+  55.2% (+4.2 points over 50.9%, the biggest step since the look-ahead itself), and even its last seat wins more
+  than half its games. Again it did not learn to predict the search (its favourite matches the search's choice
+  78% of the time, against 81% before): it spread its probability over more moves, so the search examines 74% of
+  decisions instead of 64% and finds more to change. A second round, from that network and on new games of its
+  own, added 1.6 points (56.7%). It widened the network again, so the search examines 80% of decisions, and a
+  game takes 517 ms instead of 429. The gains shrink and each round makes games about 20% slower, so the rounds
+  stop there. With the deeper search, that network is the published agent: across the ten tables it averages
+  57.8% against 51.0% before, 5.3 to 9.4 points more at every table.
 
 **What it learned.** Nobody showed it a strategy. It settled on a hybrid of Ore-Wheat-Sheep and Dev-Card Rush:
 
-- it opens heavier on ore and wheat than Balanced (49% of opening production vs 40%);
-- it buys 6.9 dev cards a game (Dev-Card Rush 7.8, Balanced 1.7);
-- it holds Largest Army at the end of 57% of its games;
-- it builds its first city around turn 30, twelve turns before Balanced;
-- it mostly ignores Longest Road (12% of games vs 29% for Balanced).
+- it opens heavier on ore and wheat than Balanced (47% of opening production vs 40%);
+- it buys 6.7 dev cards a game (Dev-Card Rush 7.8, Balanced 1.7);
+- it holds Largest Army at the end of 58% of its games;
+- it builds its first city around turn 31, eleven turns before Balanced;
+- it mostly ignores Longest Road (15% of games vs 29% for Balanced).
 
-In the games it wins, its 10 points come on average from cities (5.0 VP), hidden VP cards (1.7), Largest Army
-(1.5) and settlements (1.4).
+In the games it wins, its 10 points come on average from cities (5.0 VP), hidden VP cards (1.6), Largest Army
+(1.5) and settlements (1.5).
 <!-- RESULTS:END -->
 
 Full charts: the [website](https://catan-bot-lab.vercel.app/results/) and the notebooks in [`notebooks/`](notebooks/).
@@ -174,17 +207,19 @@ strategies), then a league in which each opponent is a strategy bot, a frozen pa
 agent itself. Opponents are drawn with prioritised fictitious self-play. A second phase (`configs/phase2.yaml`)
 continues from the league's weights with most opponent seats given to the strategy bots it loses to, and phase 2b
 (`configs/phase2b.yaml`) continues it at a lower learning rate. Then `python/catanbot/distill.py` fine-tunes
-the network on games played with the look-ahead (expert iteration). Finally, `python/catanbot/value.py` trains a
+the network on games played with the look-ahead (expert iteration), and `python/catanbot/value.py` trains a
 separate value network for the look-ahead on positions from millions of the agent's own games. It predicts who
-wins and, as a side task, every player's final points.
+wins and, as a side task, every player's final points. Two more rounds of `distill.py` (`overnight expert`)
+then fine-tune the network on games played with the deeper look-ahead below.
 
 **Look-ahead.** At decision time, each plausible move (up to six) is played forward in 16 imagined futures
 (`crates/catan-core/src/search.rs`, `python/catanbot/lookahead.py`). Each future re-deals what the agent can't
 see, so the search never peeks at real hidden cards or future dice, and every candidate gets the same futures.
 The agent finishes its turn with its own policy, the opponents are played by the Balanced bot as a stand-in,
 and the separate value network scores the position after two rounds of opponents' turns (re-tuned for the
-phase-2b network; the first version stopped at the agent's next turn), and it replaces the network's move only
-when another one scores clearly better (re-tuned for the final network). The opening settlements get a bigger
+phase-2b network; the first version stopped at the agent's next turn). The network's favourite and the better
+half of the other candidates then get 16 more futures (sequential halving), and the look-ahead replaces the
+network's move only when another one scores clearly better. The opening settlements get a bigger
 search: four turns ahead, in 64 imagined futures. A first version that scored moves at the agent's very next
 decision gained almost nothing; playing every candidate to the same point is what made it work.
 
@@ -224,8 +259,14 @@ python -m catanbot.overnight opening
 python -m catanbot.overnight opening --round 2
 python -m catanbot.overnight value
 python -m catanbot.pipeline improvements        # every step in configs/improvements.yaml (reuses results)
-# Final agent: ten tables, play style, replays and the website data (~3.5 h)
-python -m catanbot.overnight final --lookahead tuned_value
+# A bigger network + phase 3 (two nights; it resumes; not kept: docs/TRAINING.md section 12)
+python -m catanbot.overnight phase3
+# A deeper search (halving kept, tree search not: docs/TRAINING.md section 12), then learning from it
+python -m catanbot.overnight search
+python -m catanbot.overnight expert --round 1
+python -m catanbot.overnight expert --round 2 --hours 5
+# Final agent: ten tables, play style, replays and the website data (~8 h)
+python -m catanbot.overnight final --checkpoint runs/expert_r2/checkpoints/latest.pt --lookahead tuned_search
 
 # Website data + site
 python -m catanbot.pipeline export

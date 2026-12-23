@@ -317,11 +317,20 @@ OPENING2 = RESULTS / "lookahead_tuning_opening2.json"
 #: Of the networks trained, the one with the lowest value error on the held-out games is played with the
 #: current settings (`choose_value_net`).
 VALUE_NET = RESULTS / "value_net.json"
+#: Plan #5 (`overnight search`): on top of those settings, a tree search over the agent's later moves in the
+#: imagined futures (``catan_core::tree``) and sequential halving at the root (``lookahead.halve``).
+SEARCH_VARIANTS: list[tuple[str, str, dict]] = [
+    ("base", "Published settings (separate value network)", {}),
+    ("halving", "Close calls get twice the futures (sequential halving)", {"halving": 1}),
+    ("tree", "Tree search over its later moves", {"tree": True}),
+]
+#: Cost per game on 64-game smoke tests, relative to the base: halving 1.9x, tree search 3.6x (waves of 4).
+SEARCH = RESULTS / "lookahead_tuning_search.json"
 #: Variants that use knowledge a player wouldn't have: measured, never chosen or combined.
 DIAGNOSTIC = {"actual"}
 #: Names for chosen settings (`--lookahead tuned`, `lookahead: tuned_r1` in configs/improvements.yaml).
 TUNED = {"tuned": TUNING, "tuned_r1": RETUNING, "tuned_open": OPENING, "tuned_open2": OPENING2,
-         "tuned_value": VALUE_NET}
+         "tuned_value": VALUE_NET, "tuned_search": SEARCH}
 #: A change is kept if it beats the base settings by at least this much on the tuning games.
 TUNE_MIN_GAIN = 0.005
 
@@ -334,7 +343,8 @@ def tuned_lookahead(name: str = "tuned") -> LookaheadConfig | None:
 
 def lookahead_from_arg(arg: str) -> LookaheadConfig:
     """'tuned' (`pipeline tune`), 'tuned_r1' (`overnight retune`), 'tuned_open' / 'tuned_open2'
-    (`overnight opening --round 1/2`), 'tuned_value' (`overnight value`), 'default', or JSON overrides."""
+    (`overnight opening --round 1/2`), 'tuned_value' (`overnight value`), 'tuned_search' (`overnight search`),
+    'default', or JSON overrides."""
     if arg in TUNED:
         la = tuned_lookahead(arg)
         if la is None:
@@ -793,10 +803,12 @@ def export() -> dict:
         games += sum(v["games"] for v in las["variants"])
         summary["lookahead_variants"] = las
     # Look-ahead tuning on the phase-2b network, then again on round 1's (`overnight retune`), then its
-    # opening placements (`overnight opening`, two rounds). A row reused from an earlier file was played once.
+    # opening placements (`overnight opening`, two rounds), then the deeper search (`overnight search`). A row
+    # reused from an earlier file was played once.
     counted: set[tuple] = set()
     for name, path in (("lookahead_tuning", TUNING), ("lookahead_retuning", RETUNING),
-                       ("lookahead_opening", OPENING), ("lookahead_opening2", OPENING2)):
+                       ("lookahead_opening", OPENING), ("lookahead_opening2", OPENING2),
+                       ("lookahead_search", SEARCH)):
         tun = _load(path)
         if not tun:
             continue
@@ -834,6 +846,14 @@ def export() -> dict:
         # Count each round's generated games once (later rounds also train on earlier rounds' games).
         games += sum(g["games"] for g in {g["checkpoint"]: g for r in rounds for g in r["generation"]}.values())
         summary["distill"] = rounds
+    p3 = _phase3()
+    if p3:
+        games += p3["grow"]["games"] + p3.get("ppo", {}).get("games", 0)
+        summary["phase3"] = p3
+    expert = _expert_rounds()
+    if expert:
+        games += sum(g["games"] for r in expert for g in r["generation"])
+        summary["expert"] = expert
     imp = _load(RESULTS / "improvements.json")
     if imp:
         games += sum(st["games"] for st in imp["steps"]) + imp["baseline"]["games"]
@@ -867,10 +887,11 @@ def _value_metrics(m: dict) -> dict:
             "stages": [{"stage": s, "value_mse": m[f"value_mse[{s}]"], "win_auc": m[f"win_auc[{s}]"]} for s in stages]}
 
 
-def _distill_rounds() -> list[dict]:
-    """Learning-from-look-ahead runs (``runs/distill_*/distill.json``), slimmed into results/training/."""
+def _distill_rounds(prefix: str = "distill") -> list[dict]:
+    """Learning-from-look-ahead runs (``runs/<prefix>_*/distill.json``, plus ``policy_shape.json`` when
+    measured), slimmed into results/training/."""
     out_dir = RESULTS / "training"
-    for src in sorted(Path("runs").glob("distill_*/distill.json")):
+    for src in sorted(Path("runs").glob(f"{prefix}_*/distill.json")):
         d = json.loads(src.read_text())
         gens = d["generation"] if isinstance(d["generation"], list) else [d["generation"]]
         slim = {"key": src.parent.name, "init": d["init"], "train_rows": d["train_rows"],
@@ -881,9 +902,76 @@ def _distill_rounds() -> list[dict]:
                                 "turns": g["lookahead"].get("turns", 1),
                                 "searched_frac": g["lookahead_stats"]["searched_frac"],
                                 "changed_frac": g["lookahead_stats"]["changed_frac"]} for g in gens if g]}
+        shape = src.parent / "policy_shape.json"
+        if shape.exists():
+            slim["policy_shape"] = json.loads(shape.read_text())
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / f"{src.parent.name}.json").write_text(json.dumps(slim, indent=1))
-    return [json.loads(f.read_text()) for f in sorted(out_dir.glob("distill_*.json"))]
+    return [json.loads(f.read_text()) for f in sorted(out_dir.glob(f"{prefix}_*.json"))]
+
+
+def _expert_rounds() -> list[dict]:
+    """Learning from the chosen search (``overnight expert``): ``runs/expert_r*``, each on its own games."""
+    return _distill_rounds("expert")
+
+
+def _phase3() -> dict | None:
+    """Plan #4: the grown network (``runs/big/grow.json``) and its PPO run (``runs/phase3``), slimmed into
+    results/training/. Phase 3 starts from the grown copy of distill_r1, not from phase 2b, so its updates are
+    kept apart from the main training curve."""
+    out_dir = RESULTS / "training"
+    grow_src, grow_dst = Path("runs/big/grow.json"), out_dir / "grow_big.json"
+    if grow_src.exists():
+        g = json.loads(grow_src.read_text())
+        slim = {k: g.get(k) for k in ("teacher", "size", "config", "weights", "steps", "batch", "games", "hours",
+                                      "explore", "student_from")}
+        slim["final"] = {k: g["final"][k] for k in ("agree", "kl", "value_mse")}
+        if Path(g["teacher"]).exists():
+            slim["teacher_weights"] = sum(p.numel() for p in load_policy(g["teacher"]).parameters())
+        out_dir.mkdir(parents=True, exist_ok=True)
+        grow_dst.write_text(json.dumps(slim, indent=1))
+    metrics_src, metrics_dst = Path("runs/phase3/metrics.jsonl"), out_dir / "phase3_metrics.jsonl"
+    if metrics_src.exists():
+        out_dir.mkdir(parents=True, exist_ok=True)
+        metrics_dst.write_text(_slim_metrics(metrics_src.read_text()))
+    if not grow_dst.exists():
+        return None
+    out: dict = {"grow": json.loads(grow_dst.read_text())}
+    if metrics_dst.exists():
+        recs = [json.loads(x) for x in metrics_dst.read_text().splitlines() if x.strip()]
+        cfg_path = Path("configs/phase3.yaml")
+        cfg = yaml.safe_load(cfg_path.read_text()) if cfg_path.exists() else {}
+        tables = sorted({k.split("/")[1] for m in recs for k in m if k.startswith("eval/")})
+        curve = [{"update": m["update"], "entropy": m["entropy"],
+                  "eval": {t: {k: m[f"eval/{t}/{k}"] for k in ("win_rate", "ci_low", "ci_high")} for t in tables
+                           if f"eval/{t}/win_rate" in m}}
+                 for m in recs if any(f"eval/{t}/win_rate" in m for t in tables)]
+        # Update 0: the grown network on the trainer's evaluation games (the same call as `Trainer`), measured
+        # once and kept in results/training/, so the curve shows where PPO started.
+        start_path = out_dir / "phase3_start.json"
+        init = cfg.get("init_from")
+        if not start_path.exists() and init and Path(init).exists():
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            net = load_policy(init, device)
+            start = {}
+            for t in tables:
+                r = evaluate(net, _split_table(t), games=cfg["eval_games"], num_envs=min(256, cfg["eval_games"]),
+                             device=device)
+                start[t] = {"win_rate": r.win_rate, "ci_low": r.ci_low, "ci_high": r.ci_high}
+            start_path.write_text(json.dumps({"checkpoint": init, "eval": start}, indent=1))
+        if start_path.exists():
+            curve.insert(0, {"update": 0, "entropy": None, "eval": json.loads(start_path.read_text())["eval"]})
+        last = recs[-1]
+        out["ppo"] = {"updates": last["update"], "total_updates": cfg.get("total_updates"),
+                      "games": last["games"], "decisions": last["decisions"],
+                      "hours": last.get("elapsed_s", 0) / 3600, "lr": cfg.get("lr"), "lr_final": cfg.get("lr_final"),
+                      "epochs": cfg.get("epochs"), "eval_games": cfg.get("eval_games"),
+                      "eval_tables": [_split_table(t) for t in tables],
+                      # The grown network's entropy (first 10 updates), and phase 3's last 100 updates.
+                      "entropy_start": sum(m["entropy"] for m in recs[:10]) / len(recs[:10]),
+                      "entropy_end": sum(m["entropy"] for m in recs[-100:]) / len(recs[-100:]),
+                      "curve": curve}
+    return out
 
 
 def _split_table(key: str) -> list[str]:

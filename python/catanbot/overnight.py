@@ -12,6 +12,9 @@ an interruption resumes where it stopped.
     python -m catanbot.overnight opening             # tune the look-ahead's opening placements (~7-9 h)
     python -m catanbot.overnight opening --round 2   # again, from four turns ahead (~7 h)
     python -m catanbot.overnight value               # a separate value network for the look-ahead (~6.5 h)
+    python -m catanbot.overnight phase3              # a bigger network, then PPO (two nights; run it twice)
+    python -m catanbot.overnight search              # tree search + sequential halving vs the look-ahead (~7 h)
+    python -m catanbot.overnight expert --round 1    # learn from the chosen search (~10 h); --round 2 repeats
 
 Every run ends by measuring the new steps of ``configs/improvements.yaml`` on
 the fresh evaluation games (``pipeline improvements``).
@@ -28,7 +31,7 @@ from pathlib import Path
 
 from catanbot import pipeline
 from catanbot import value as value_net
-from catanbot.distill import generate, train
+from catanbot.distill import generate, policy_shape, train
 
 #: The network the next rounds start from.
 BEST = "runs/phase2b/checkpoints/latest.pt"
@@ -162,6 +165,86 @@ def value(games: int, hours: float) -> None:
     pipeline.improvements()
 
 
+#: Plan #4: the published network copied into a bigger one (``catanbot.grow``), then PPO (configs/phase3.yaml).
+BIG = Path("runs/big")
+PHASE3_CONFIG = "configs/phase3.yaml"
+
+
+def phase3(hours: float, grow_steps: int) -> None:
+    """Grow (once), then train phase 3 until ``hours`` have passed since the start of this run; a rerun
+    carries on. Only a finished phase 3 is measured (configs/improvements.yaml points at its last update)."""
+    from catanbot.grow import grow
+    from catanbot.train import Trainer, load_config
+
+    t0 = time.time()
+    if not (BIG / "checkpoints" / "latest.pt").exists():
+        _stage(f"copy {FINAL} into a bigger network ({grow_steps:,} steps) -> {BIG}")
+        done = grow(FINAL, BIG, steps=grow_steps, hours=hours)
+        if not done.get("finished"):
+            _stage("time is up before the bigger network was finished; run again to continue")
+            return
+        _stage("measure the bigger network alone on the fresh evaluation games")
+        pipeline.improvements()
+    left = hours - (time.time() - t0) / 3600
+    if left <= 0.1:
+        _stage("no time left for phase 3 tonight; run again to continue")
+        return
+    cfg = load_config(PHASE3_CONFIG)
+    _stage(f"phase 3: PPO from {cfg.init_from} for at most {left:.1f} h (to update {cfg.total_updates})")
+    if not Trainer(cfg, resume=True).run(hours=left):
+        _stage("phase 3 isn't finished; run the same command again to continue")
+        return
+    _stage("measure the finished phase 3 network on the fresh evaluation games (alone and with look-ahead)")
+    pipeline.improvements()
+
+
+def search(games: int, checkpoint: str = FINAL) -> None:
+    """Plan #5: the tree search and sequential halving, each on top of the published settings, on the tuning
+    games; the best (or a combination of the helpful ones) becomes `lookahead: tuned_search`."""
+    base = pipeline.tuned_lookahead("tuned_value")
+    if base is None:
+        raise SystemExit("run `overnight value` first: the search starts from its settings")
+    overrides = pipeline._load(pipeline.VALUE_NET)["chosen"]["overrides"]
+    _stage(f"tune the search for {checkpoint} on top of {overrides} ({games:,} games per variant)")
+    pipeline.tune_lookahead(checkpoint, games, variants=pipeline.SEARCH_VARIANTS, base=overrides,
+                            path=pipeline.SEARCH)
+    _stage("measure on the fresh evaluation games")
+    pipeline.improvements()
+
+
+#: Seeds of the games played to learn from the search (far from every other seed range).
+EXPERT_SEED = 800_000_000
+
+
+def expert(round_: int, games: int, hours: float) -> None:
+    """Plan #5, repeated learning: the network plays with the chosen search (`tuned_search`) and learns to
+    pick what the search picked (``catanbot.distill``); each round starts from the previous round's network.
+    Unlike distillation round 2, a round learns from its own games only."""
+    init = FINAL if round_ == 1 else f"runs/expert_r{round_ - 1}/checkpoints/latest.pt"
+    if not Path(init).exists():
+        raise SystemExit(f"{init} doesn't exist: run round {round_ - 1} first")
+    data, out = Path(f"data/expert/r{round_}"), Path(f"runs/expert_r{round_}")
+    la = pipeline.lookahead_from_arg("tuned_search")
+    _stage(f"round {round_}: play {games:,} games with the search from {init} (at most {hours:g} h)")
+    # Round 1 played from 850M; later rounds 1M apart (a round's games use far fewer seeds than that, and a
+    # restarted generation jumps 10M), clear of the distillation games (900M and up).
+    generate(init, data, games, la, hours=hours, seed=EXPERT_SEED + 50_000_000 + 1_000_000 * (round_ - 1))
+    if (out / "checkpoints" / "latest.pt").exists():
+        _stage(f"round {round_}: {out} already trained")
+    else:
+        _stage(f"round {round_}: train {out} on {data}")
+        train(init, data, out)
+    shape_path = out / "policy_shape.json"
+    if not shape_path.exists():
+        _stage(f"round {round_}: compare the networks' move probabilities with the search's held-out choices")
+        shape = policy_shape({"before": init, "after": str(out / "checkpoints" / "latest.pt")}, data)
+        for n in shape["nets"]:
+            print({k: round(v, 4) if isinstance(v, float) else v for k, v in n.items()}, flush=True)
+        shape_path.write_text(json.dumps(shape, indent=1))
+    _stage("measure on the fresh evaluation games")
+    pipeline.improvements()
+
+
 def final(checkpoint: str, games: int, lookahead: str = "tuned") -> None:
     la = pipeline.lookahead_from_arg(lookahead)
     _stage(f"evaluate {checkpoint} with the {lookahead} look-ahead {la} on all ten tables")
@@ -190,11 +273,22 @@ def main() -> None:
     v = sub.add_parser("value")
     v.add_argument("--games", type=int, default=3_000_000)
     v.add_argument("--hours", type=float, default=2.0, help="time limit for playing the games")
+    se = sub.add_parser("search")
+    se.add_argument("--games", type=int, default=16_384)
+    se.add_argument("--checkpoint", default=FINAL)
+    ex = sub.add_parser("expert")
+    ex.add_argument("--round", type=int, default=1)
+    ex.add_argument("--games", type=int, default=60_000)
+    ex.add_argument("--hours", type=float, default=6.0, help="time limit for playing the games")
+    p3 = sub.add_parser("phase3")
+    p3.add_argument("--hours", type=float, default=8.0,
+                    help="time limit for growing + training tonight (measuring comes after)")
+    p3.add_argument("--grow-steps", type=int, default=25_000)
     for name in ("retune", "opening"):
         sub.add_parser(name).add_argument("--games", type=int, default=16_384)
     sub.choices["opening"].add_argument("--round", type=int, default=1, choices=(1, 2))
     args = ap.parse_args()
-    _log_to(f"overnight_{args.cmd}" + (f"_r{args.round}" if args.cmd == "distill" or getattr(args, "round", 1) > 1
+    _log_to(f"overnight_{args.cmd}" + (f"_r{args.round}" if args.cmd in ("distill", "expert") or getattr(args, "round", 1) > 1
                                        else ""))
     t0 = time.time()
     try:
@@ -208,6 +302,12 @@ def main() -> None:
             final(args.checkpoint, args.games, args.lookahead)
         elif args.cmd == "value":
             value(args.games, args.hours)
+        elif args.cmd == "search":
+            search(args.games, args.checkpoint)
+        elif args.cmd == "expert":
+            expert(args.round, args.games, args.hours)
+        elif args.cmd == "phase3":
+            phase3(args.hours, args.grow_steps)
         else:
             distill(args.round, args.games, args.hours)
     except BaseException:

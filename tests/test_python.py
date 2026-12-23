@@ -180,6 +180,9 @@ def test_league_lineups_and_stats():
     {"opponent": "actual"},
     {"setup_k": 4, "setup_sims": 1, "past_setup": True},
     {"setup_k": 8, "setup_min_prior": 0.0, "setup_sims": 2, "setup_turns": 3},
+    {"tree": True, "tree_wave": 1},
+    {"tree": True, "tree_c": 0.25, "halving": 2, "turns": 2},
+    {"halving": 1, "setup_sims": 3, "setup_turns": 2},
 ])
 def test_lookahead_plays_legal_moves(options):
     from catanbot.lookahead import Lookahead, LookaheadConfig
@@ -258,6 +261,16 @@ def test_distill_generates_and_trains(tmp_path):
     # Soft targets, and several rounds' data at once.
     res = train(str(init), [data, data], tmp_path / "soft", epochs=1, batch=64, val_every=3, tau=0.1, device="cpu")
     assert res["tau"] == 0.1 and res["train_rows"] == 2 * meta["rows"] - res["history"][0]["rows"]
+    # The generating network's favourite is the search's choice exactly where the search kept it.
+    from catanbot.distill import policy_shape
+    shape = policy_shape({"before": str(init), "after": str(out / "checkpoints" / "latest.pt")}, data,
+                         val_every=3, device="cpu")
+    before, after = shape["nets"]
+    assert shape["searched"] > 0 and shape["searched"] <= shape["rows"]
+    assert before["agree_kept"] == pytest.approx(1.0)
+    assert before["agree"] == pytest.approx(1 - shape["changed"] / shape["searched"])
+    assert before["agree"] == pytest.approx(res["history"][0]["agree_with_lookahead"])
+    assert 0 < after["p_choice"] <= 1 and after["candidates"] >= 1 and after["entropy"] >= 0
 
 
 def test_soft_target_tilts_towards_better_candidates():
@@ -526,3 +539,66 @@ def test_bootstrap_targets_look_ahead_in_the_same_game():
     np.testing.assert_allclose(t[2], [0.25, 0.75, 0, 0, 0], atol=1e-6)
     np.testing.assert_allclose(t[0], [1, 0, 0, 0, 0])
     np.testing.assert_allclose(t[3:], [[0, 0, 0, 1, 0]] * 2)
+
+
+def test_greedy_tree_search_plays_like_the_lookahead():
+    """With no exploration the tree search picks the policy's favourite everywhere: the plain look-ahead."""
+    from catanbot.lookahead import Lookahead, LookaheadConfig
+    from catanbot.model import GraphPolicyNet
+
+    torch.manual_seed(0)
+    net = GraphPolicyNet(hidden=64, blocks=1, ent=16, rounds=1).eval()
+    n = 8
+    plain = LookaheadConfig(k=3, sims=3, turns=2)
+    greedy = LookaheadConfig(k=3, sims=3, turns=2, tree=True, tree_c=0.0, tree_fpu=1e9, tree_wave=2)
+    envs = [CatanVecEnv(["balanced"], [[policy_code(0), 0, 0, 0]] * n, seed=5) for _ in range(2)]
+    las = [Lookahead(net, cfg, "cpu", seed=3) for cfg in (plain, greedy)]
+    steps = [e.reset() for e in envs]
+    for _ in range(30):
+        acts = []
+        for e, la, st in zip(envs, las, steps):
+            with torch.no_grad():
+                logits, _ = net(torch.from_numpy(st.obs), torch.from_numpy(st.mask))
+            acts.append(la.choose(e._env, np.arange(n), logits, st.obs))
+        assert (acts[0] == acts[1]).all()
+        np.testing.assert_allclose(las[0].last_q, las[1].last_q, atol=1e-5)
+        steps = [e.step(a) for e, a in zip(envs, acts)]
+    assert las[1].searched > 0 and las[1].tree_nodes > 0
+
+
+def test_halving_keeps_the_favourite_and_the_better_half():
+    from catanbot.lookahead import halve
+
+    q = np.array([[0.1, 0.5, 0.3, 0.2, 0.4, -np.inf],
+                  [0.9, 0.1, 0.2, -np.inf, -np.inf, -np.inf],
+                  [0.0, 0.3, -np.inf, -np.inf, -np.inf, -np.inf]])
+    alive = np.isfinite(q)
+    out = halve(q, alive)
+    # Five in: the favourite and the two best others (0.5, 0.4). Three in: the favourite and the best other.
+    assert out[0].tolist() == [True, True, False, False, True, False]
+    assert out[1].tolist() == [True, False, True, False, False, False]
+    assert out[2].tolist() == [True, True, False, False, False, False]
+    assert halve(q, out)[0].tolist() == [True, True, False, False, False, False]
+
+
+def test_grow_copies_a_teacher_into_a_bigger_network(tmp_path, monkeypatch):
+    from catanbot import grow
+    from catanbot.model import GraphPolicyNet, load_policy
+
+    torch.manual_seed(0)
+    teacher = GraphPolicyNet(hidden=32, blocks=1, ent=8, rounds=1)
+    path = tmp_path / "teacher.pt"
+    torch.save({"model": teacher.state_dict(), "model_config": teacher.config()}, path)
+    monkeypatch.setitem(grow.SIZES, "big", {"hidden": 48, "blocks": 2, "ent": 8, "rounds": 2})
+    kw = dict(steps=8, batch=64, rows_per_step=32, num_envs=8, capacity=1024, val_rows=64, eval_every=2,
+              save_every=2, device="cpu")
+    # Stopped by the time limit, then continued.
+    out = tmp_path / "big"
+    assert not grow.grow(str(path), out, hours=0.0, **kw)["finished"]
+    assert (out / "checkpoints" / "progress.pt").exists() and not (out / "checkpoints" / "latest.pt").exists()
+    meta = grow.grow(str(path), out, **kw)
+    assert meta["finished"] and meta["history"][-1]["step"] == 8
+    assert {h["actor"] for h in meta["history"]} == {"teacher", "student"}
+    net = load_policy(str(out / "checkpoints" / "latest.pt"))
+    assert net.config()["hidden"] == 48
+    assert not (out / "checkpoints" / "progress.pt").exists()

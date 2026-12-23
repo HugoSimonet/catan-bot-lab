@@ -3,7 +3,7 @@
 //! Exposes the vectorised RL environment, the tournament runner (returning
 //! columnar numpy data) and replay export. Long-running calls release the GIL.
 
-use numpy::{IntoPyArray, PyArray1, PyArrayMethods};
+use numpy::{IntoPyArray, PyArray1, PyArrayMethods, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -16,6 +16,7 @@ use catan_core::replay::build_replay;
 use catan_core::search::{Horizon, Rollouts, SearchBatch, SearchConfig, SearchRequest, search};
 use catan_core::sim::{self, GameResult, Table, TournamentGame};
 use catan_core::state::{GameState, NUM_PLAYERS};
+use catan_core::tree::{TreeConfig, TreeSearch};
 
 fn err(e: impl ToString) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -398,6 +399,84 @@ impl PyRollouts {
     }
 }
 
+/// Tree search over the agent's own moves in the imagined futures (see `catan_core::tree`).
+/// Per wave: `start(alive, j0, j1)`, then `pending()` -> the policy's logits -> `give_priors(ids, logits)`
+/// until nothing is pending, then `leaves()` -> scores -> `backup(ids, values)`. Finally `totals()`.
+#[pyclass(name = "TreeSearch", unsendable)]
+struct PyTreeSearch {
+    inner: TreeSearch,
+}
+
+type Batch3<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, PyAny>);
+
+fn batch3<'py>(
+    py: Python<'py>,
+    (ids, obs, mask): (Vec<i64>, Vec<f32>, Vec<bool>),
+) -> PyResult<Batch3<'py>> {
+    let n = ids.len();
+    Ok((
+        PyArray1::from_vec(py, ids).into_any(),
+        PyArray1::from_vec(py, obs)
+            .reshape([n, OBS_SIZE])?
+            .into_any(),
+        PyArray1::from_vec(py, mask)
+            .reshape([n, NUM_ACTIONS])?
+            .into_any(),
+    ))
+}
+
+#[pymethods]
+impl PyTreeSearch {
+    /// Start a wave: futures `j0..j1` for every candidate slot (request * k + candidate) with `alive[slot]`.
+    fn start(&mut self, py: Python<'_>, alive: Vec<bool>, j0: usize, j1: usize) -> PyResult<()> {
+        let inner = &mut self.inner;
+        py.detach(|| inner.start(&alive, j0, j1)).map_err(err)
+    }
+
+    /// (ids [n], obs [n, OBS], mask [n, A]) of futures waiting for the policy at a new node.
+    fn pending<'py>(&self, py: Python<'py>) -> PyResult<Batch3<'py>> {
+        // (Bots aren't Sync, so this can't release the GIL; the encoding inside runs in parallel.)
+        batch3(py, self.inner.pending())
+    }
+
+    /// The policy's masked logits [n, A] for the pending futures `ids`; the search then advances.
+    fn give_priors(
+        &mut self,
+        py: Python<'_>,
+        ids: Vec<i64>,
+        logits: PyReadonlyArray2<'_, f32>,
+    ) -> PyResult<()> {
+        let flat = logits.as_slice().map_err(err)?.to_vec();
+        let inner = &mut self.inner;
+        py.detach(|| inner.give_priors(&ids, &flat)).map_err(err)
+    }
+
+    /// (ids [m], obs [m, OBS], mask [m, A]) of futures that reached the horizon.
+    fn leaves<'py>(&self, py: Python<'py>) -> PyResult<Batch3<'py>> {
+        // (Bots aren't Sync, so this can't release the GIL; the encoding inside runs in parallel.)
+        batch3(py, self.inner.leaves())
+    }
+
+    /// Scores of the leaves `ids`, backed up along their paths.
+    fn backup(&mut self, ids: Vec<i64>, values: Vec<f32>) -> PyResult<()> {
+        self.inner.backup(&ids, &values).map_err(err)
+    }
+
+    /// (summed scores [R*k], scored futures [R*k]) over all waves.
+    fn totals<'py>(&self, py: Python<'py>) -> (Bound<'py, PyAny>, Bound<'py, PyAny>) {
+        let (sum, count) = self.inner.totals();
+        (
+            PyArray1::from_vec(py, sum).into_any(),
+            PyArray1::from_vec(py, count).into_any(),
+        )
+    }
+
+    /// (nodes in all trees, the largest tree, policy evaluations asked for).
+    fn stats(&self) -> (usize, usize, u64) {
+        self.inner.stats()
+    }
+}
+
 #[pymethods]
 impl PyVecEnv {
     #[new]
@@ -639,6 +718,63 @@ impl PyVecEnv {
         Ok(PyRollouts { inner })
     }
 
+    /// Start a tree search for the pending decisions of games `envs` (arguments as `rollouts`; see
+    /// `catan_core::tree`). `c_puct` weighs the policy's probabilities against the scores at the agent's later
+    /// decisions; an untried move counts as the node's average score minus `fpu`.
+    #[pyo3(signature = (envs, candidates, k, sims, opponent = "balanced".to_string(), seed = 0,
+                        win = 1.0, loss = -1.0 / 3.0, max_own = 40, turns = 1, past_setup = false,
+                        c_puct = 1.0, fpu = 0.1))]
+    #[allow(clippy::too_many_arguments)]
+    fn tree_search(
+        &self,
+        py: Python<'_>,
+        envs: Vec<usize>,
+        candidates: Vec<i64>,
+        k: usize,
+        sims: usize,
+        opponent: String,
+        seed: u64,
+        win: f32,
+        loss: f32,
+        max_own: u32,
+        turns: u32,
+        past_setup: bool,
+        c_puct: f32,
+        fpu: f32,
+    ) -> PyResult<PyTreeSearch> {
+        let opps = parse_stand_ins(&opponent)?;
+        let horizon = Horizon {
+            turns: turns.max(1),
+            max_own,
+            past_setup,
+            policy_opponents: false,
+        };
+        let cfg = SearchConfig {
+            sims: sims.max(1),
+            win,
+            loss,
+            seed,
+            max_steps: 20_000,
+        };
+        let owned = self
+            .inner
+            .search_requests(&envs, &candidates, k)
+            .map_err(err)?;
+        let inner = py
+            .detach(|| {
+                let requests: Vec<SearchRequest> = owned
+                    .iter()
+                    .map(|(s, c)| SearchRequest {
+                        state: s,
+                        candidates: c.clone(),
+                    })
+                    .collect();
+                TreeSearch::new(&requests, k, opps, cfg, horizon, TreeConfig { c_puct, fpu })
+            })
+            .map_err(err)?;
+        Ok(PyTreeSearch { inner })
+    }
+
     /// (seed, seat codes) of the last finished game in env `i`.
     fn last_game(&self, i: usize) -> PyResult<(u64, Vec<i32>)> {
         let env = self
@@ -661,6 +797,7 @@ fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("PRESET_NAMES", PRESET_NAMES.to_vec())?;
     m.add_class::<PyVecEnv>()?;
     m.add_class::<PyRollouts>()?;
+    m.add_class::<PyTreeSearch>()?;
     m.add_function(wrap_pyfunction!(presets, m)?)?;
     m.add_function(wrap_pyfunction!(spec_name, m)?)?;
     m.add_function(wrap_pyfunction!(layout, m)?)?;

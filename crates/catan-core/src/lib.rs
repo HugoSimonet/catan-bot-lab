@@ -11,6 +11,7 @@ pub mod rng;
 pub mod search;
 pub mod sim;
 pub mod state;
+pub mod tree;
 
 pub use actions::{Action, NUM_ACTIONS};
 pub use board::{Board, topology};

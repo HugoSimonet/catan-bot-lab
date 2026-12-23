@@ -76,6 +76,40 @@ steps:
     label: "+ a separate value network"
     checkpoint: runs/distill_r1/checkpoints/latest.pt
     lookahead: tuned_value
+  # Plan #4 (`overnight phase3`): round 1's network copied into one five times bigger (catanbot.grow), then
+  # PPO (configs/phase3.yaml). Phase 3 is measured at its last update only, so a half-trained network is never
+  # reported.
+  - key: big
+    label: Copied into a 5x bigger network
+    checkpoint: runs/big/checkpoints/latest.pt
+  - key: phase3
+    label: Bigger network, more PPO
+    checkpoint: runs/phase3/checkpoints/update_02000.pt
+  - key: phase3_value
+    label: Bigger network + look-ahead
+    checkpoint: runs/phase3/checkpoints/update_02000.pt
+    lookahead: tuned_value
+  # Plan #5: `lookahead: tuned_search` = the search `overnight search` chose: the tree search over the agent's
+  # later moves and/or sequential halving, or the published settings if neither won (then this step is reused).
+  - key: search
+    label: "+ a deeper search"
+    checkpoint: runs/distill_r1/checkpoints/latest.pt
+    lookahead: tuned_search
+  # `overnight expert --round N`: learning from that search, round after round.
+  - key: expert_r1
+    label: Learned from the deeper search
+    checkpoint: runs/expert_r1/checkpoints/latest.pt
+  - key: expert_r1_search
+    label: Learned from it + search
+    checkpoint: runs/expert_r1/checkpoints/latest.pt
+    lookahead: tuned_search
+  - key: expert_r2
+    label: Learned from it again (round 2)
+    checkpoint: runs/expert_r2/checkpoints/latest.pt
+  - key: expert_r2_search
+    label: Round 2 + search
+    checkpoint: runs/expert_r2/checkpoints/latest.pt
+    lookahead: tuned_search
   # Ablation: round 1's games with soft targets (distill --tau 0.1). The value head learns the same, but the
   # network stays as decisive as phase 2b, so the look-ahead searches as many decisions as before (round 1's
   # network made it search twice as many). Same gain with look-ahead => the better value head is the cause.

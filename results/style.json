@@ -64,24 +64,24 @@
  "rows": [
   {
    "bot": "learned",
-   "win_rate": 0.4881591796875,
-   "opening_ore_wheat": 0.48546011375023423,
-   "opening_wood_brick": 0.3104708627964197,
-   "opening_port": 0.1356201171875,
-   "settlements": 1.458984375,
-   "cities": 2.0526123046875,
-   "roads": 6.0220947265625,
-   "dev_bought": 6.9010009765625,
-   "trades": 5.7696533203125,
-   "longest_road": 0.1187744140625,
-   "largest_army": 0.56689453125,
-   "first_city_turn": 30.500797024442083
+   "win_rate": 0.570068359375,
+   "opening_ore_wheat": 0.4747081112107262,
+   "opening_wood_brick": 0.3197384494682426,
+   "opening_port": 0.1912841796875,
+   "settlements": 1.63525390625,
+   "cities": 2.08251953125,
+   "roads": 6.2091064453125,
+   "dev_bought": 6.7451171875,
+   "trades": 5.5966796875,
+   "longest_road": 0.1533203125,
+   "largest_army": 0.578857421875,
+   "first_city_turn": 31.51975079533404
   },
   {
    "bot": "balanced",
    "win_rate": 0.37642787318461035,
-   "opening_ore_wheat": 0.39849653675686575,
-   "opening_wood_brick": 0.42533938956706197,
+   "opening_ore_wheat": 0.39849653675686586,
+   "opening_wood_brick": 0.42533938956706213,
    "opening_port": 0.20219109312145767,
    "settlements": 3.1632738141371006,
    "cities": 1.8980750431893356,
@@ -95,8 +95,8 @@
   {
    "bot": "ows",
    "win_rate": 0.2865899401107763,
-   "opening_ore_wheat": 0.6698413594118859,
-   "opening_wood_brick": 0.15651212119705613,
+   "opening_ore_wheat": 0.6698413594118855,
+   "opening_wood_brick": 0.15651212119705626,
    "opening_port": 0.23662744901914204,
    "settlements": 0.5627592803290782,
    "cities": 2.486471787049424,
@@ -111,7 +111,7 @@
    "bot": "road_builder",
    "win_rate": 0.22929377126046935,
    "opening_ore_wheat": 0.17175440334683634,
-   "opening_wood_brick": 0.6781200095983977,
+   "opening_wood_brick": 0.6781200095983974,
    "opening_port": 0.20868314433749816,
    "settlements": 3.955308337728101,
    "cities": 0.9125605790595781,
@@ -125,8 +125,8 @@
   {
    "bot": "dev_rush",
    "win_rate": 0.20258718785559765,
-   "opening_ore_wheat": 0.4973322768509918,
-   "opening_wood_brick": 0.12719607078481787,
+   "opening_ore_wheat": 0.49733227685099174,
+   "opening_wood_brick": 0.12719607078481793,
    "opening_port": 0.22822148028660388,
    "settlements": 0.771921696615023,
    "cities": 1.6880406647409687,
@@ -141,7 +141,7 @@
    "bot": "port_master",
    "win_rate": 0.15514106857257098,
    "opening_ore_wheat": 0.3366598603579933,
-   "opening_wood_brick": 0.4311289800018464,
+   "opening_wood_brick": 0.4311289800018466,
    "opening_port": 0.6675411085565773,
    "settlements": 3.034597411035586,
    "cities": 1.471938724510196,
@@ -159,7 +159,7 @@
   "ows",
   "road_builder"
  ],
- "checkpoint": "runs/distill_r1/checkpoints/latest.pt",
+ "checkpoint": "runs/expert_r2/checkpoints/latest.pt",
  "lookahead": {
   "k": 6,
   "sims": 16,
@@ -179,7 +179,12 @@
   "past_setup": false,
   "setup_min_prior": null,
   "setup_turns": 4,
-  "value_net": "runs/value_td/checkpoints/best.pt"
+  "value_net": "runs/value_td/checkpoints/best.pt",
+  "tree": false,
+  "tree_c": 1.0,
+  "tree_fpu": 0.1,
+  "tree_wave": 8,
+  "halving": 1
  },
  "note": "Learned agent measured against the top-3 table; strategies measured in the main tournament."
 }

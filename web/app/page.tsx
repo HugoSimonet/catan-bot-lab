@@ -72,7 +72,7 @@ export default function Home() {
         <Step n={3} title="An AI that finds its own way">
           A PPO agent with action masking trains through a curriculum, a self-play league and more practice
           against the strategies it struggles with most. Before uncertain moves it imagines the next two turns (four
-          when choosing where to settle).
+          when choosing where to settle), and the network keeps learning from those searches.
         </Step>
       </section>
 
@@ -117,8 +117,9 @@ export default function Home() {
               The first training run left the AI just behind the best strategy. A diagnosis of what it was practising
               against led to more focused training, a look-ahead now imagines the next two turns before uncertain
               moves and steps in when it finds a clearly better one, the network learned from the look-ahead&apos;s
-              own games, the opening placements get a deeper look, and a separate network trained on 3 million of
-              its games judges the imagined positions.
+              own games, the opening placements get a deeper look, a separate network trained on 3 million of its
+              games judges the imagined positions, close calls get a second look, and the network learned twice
+              more from that deeper search.
             </p>
             <Link href="/improving/" className="link mt-3 inline-block text-sm font-semibold">how it got better →</Link>
           </div>

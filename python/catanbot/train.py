@@ -404,12 +404,20 @@ class Trainer:
                     self.tb.add_scalar(k, v, self.update)
 
     # ------------------------------------------------------------------
-    def run(self) -> None:
+    def run(self, hours: float | None = None) -> bool:
+        """Train until ``total_updates``, or until ``hours`` have passed in this session (then save, so
+        ``--resume`` carries on). Returns whether training is finished."""
         c = self.cfg
         print(f"device={self.device}  envs={c.num_envs}  rollout={c.rollout_steps}  "
               f"stage={self.league.stage.name}")
         start = time.time() - self.elapsed
+        session = time.time()
         while self.update < c.total_updates:
+            if hours is not None and time.time() - session > hours * 3600:
+                self.save()
+                print(f"stopped at the time limit ({hours:g} h) at update {self.update} of {c.total_updates}; "
+                      "run again with --resume to continue", flush=True)
+                break
             t0 = time.time()
             self.env.set_rewards(shaping=self._shaping())
             roll = self.rollout()
@@ -466,6 +474,7 @@ class Trainer:
         self.metrics_file.close()
         if self.tb is not None:
             self.tb.close()
+        return self.update >= c.total_updates
 
 
 def main() -> None:
@@ -473,11 +482,12 @@ def main() -> None:
     ap.add_argument("--config", required=True)
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--updates", type=int, help="override total_updates")
+    ap.add_argument("--hours", type=float, help="stop (and save) after this many hours; --resume continues")
     args = ap.parse_args()
     cfg = load_config(args.config)
     if args.updates:
         cfg.total_updates = args.updates
-    Trainer(cfg, resume=args.resume).run()
+    Trainer(cfg, resume=args.resume).run(hours=args.hours)
 
 
 if __name__ == "__main__":

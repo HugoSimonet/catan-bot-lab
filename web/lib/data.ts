@@ -23,10 +23,13 @@ export function mainSteps() {
 const LA_SETTINGS = [
   "k", "sims", "threshold", "min_prior", "margin", "opponent", "horizon", "turns",
   "setup_k", "setup_sims", "setup_min_prior", "setup_turns", "past_setup", "value_net",
+  "tree", "tree_c", "tree_fpu", "tree_wave", "halving",
 ] as const;
 
 /** Values of settings that older results don't record. */
-const LA_DEFAULTS: Partial<Record<(typeof LA_SETTINGS)[number], unknown>> = { turns: 1, past_setup: false };
+const LA_DEFAULTS: Partial<Record<(typeof LA_SETTINGS)[number], unknown>> = {
+  turns: 1, past_setup: false, tree: false, tree_c: 1.0, tree_fpu: 0.1, tree_wave: 8, halving: 0,
+};
 
 const laSetting = (la: Record<string, unknown>, k: (typeof LA_SETTINGS)[number]) => la[k] ?? LA_DEFAULTS[k] ?? null;
 

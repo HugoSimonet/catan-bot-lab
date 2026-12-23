@@ -1,0 +1,24 @@
+{
+ "teacher": "runs/distill_r1/checkpoints/latest.pt",
+ "size": "big",
+ "config": {
+  "arch": "graph",
+  "hidden": 768,
+  "blocks": 6,
+  "ent": 96,
+  "rounds": 3
+ },
+ "weights": 8903706,
+ "steps": 25000,
+ "batch": 4096,
+ "games": 445190,
+ "hours": 2.2674151485496097,
+ "explore": 0.25,
+ "student_from": 0.5,
+ "final": {
+  "agree": 0.88970947265625,
+  "kl": 0.12488412577658892,
+  "value_mse": 0.0008399654725508299
+ },
+ "teacher_weights": 1762938
+}

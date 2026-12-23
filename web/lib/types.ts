@@ -182,11 +182,17 @@ export interface Summary {
   /** Tuning its opening settlement placements, from the settings above, then from round one's choice. */
   lookahead_opening?: LookaheadTuning;
   lookahead_opening2?: LookaheadTuning;
+  /** Plan #5: sequential halving and a tree search over the agent's later moves, on top of the value network. */
+  lookahead_search?: LookaheadTuning;
   /** Learning from the look-ahead (expert iteration), one entry per trained network. */
   distill?: DistillRun[];
   /** Separate value networks trained to score the look-ahead's futures (`overnight value`). */
   value_net?: ValueNetSummary;
-  style?: { metrics: { key: string; label: string; format?: "pct" | "num" }[]; rows: StyleRow[] };
+  /** Plan #4: the published network copied into a bigger one, then more PPO (`overnight phase3`). */
+  phase3?: Phase3Summary;
+  /** Plan #5: learning from the chosen search (`overnight expert`), one entry per round. */
+  expert?: ExpertRun[];
+  style?:{ metrics: { key: string; label: string; format?: "pct" | "num" }[]; rows: StyleRow[] };
 }
 
 export interface TrainingPhase {
@@ -224,6 +230,10 @@ export interface LookaheadStats {
   setup_sims?: number | null;
   setup_min_prior?: number | null;
   setup_turns?: number | null;
+  /** Rounds of sequential halving at the root (0 or absent: every candidate gets `sims` futures). */
+  halving?: number;
+  /** Tree search over the agent's later moves in the futures (absent: the network's favourite). */
+  tree?: boolean;
   decisions: number;
   searched: number;
   changed: number;
@@ -243,6 +253,8 @@ export interface ImprovementStep {
   ci_high: number;
   avg_vp: number;
   opponent_win_rate: Record<string, number>;
+  /** Win rate by the agent's seat (first to last to place a settlement); older steps may not record it. */
+  seat_win_rate?: number[];
   seconds: number;
   lookahead: Partial<LookaheadStats>;
 }
@@ -325,6 +337,36 @@ export interface DistillRun {
   }[];
 }
 
+/** A network's move probabilities against the search's choices, on the held-out decisions of a round's games. */
+export interface PolicyShapeNet {
+  /** "before" (the network that played the games) or "after" (the one trained on them). */
+  key: string;
+  checkpoint: string;
+  /** Searched decisions where its favourite is the search's choice. */
+  agree: number;
+  /** ... where the search kept / changed the playing network's favourite. */
+  agree_kept: number;
+  agree_changed: number;
+  /** Average probability it gives the search's choice (all searched decisions / where the search changed the move). */
+  p_choice: number;
+  p_choice_changed: number;
+  entropy: number;
+  /** Average number of moves with probability at least `min_prior`. */
+  candidates: number;
+}
+
+export interface PolicyShape {
+  rows: number;
+  searched: number;
+  changed: number;
+  min_prior: number;
+  nets: PolicyShapeNet[];
+}
+
+export interface ExpertRun extends DistillRun {
+  policy_shape?: PolicyShape;
+}
+
 /** Held-out value error (squared, against +1 win / −1/3 loss) and win AUC, overall and by game stage. */
 export interface ValueMetrics {
   value_mse: number;
@@ -369,4 +411,43 @@ export interface ValueNetSummary {
   /** The policy network's own value head on the same held-out positions. */
   baseline: ValueMetrics;
   nets: ValueNet[];
+}
+
+export interface Phase3Summary {
+  /** `catanbot.grow`: a bigger network trained to play like the published one. */
+  grow: {
+    teacher: string;
+    size: string;
+    config: { hidden: number; blocks: number; ent: number; rounds: number };
+    weights: number;
+    steps: number;
+    batch: number;
+    games: number;
+    hours: number;
+    /** Share of the teacher's moves sampled from its policy instead of its favourite. */
+    explore: number;
+    /** From this fraction of the steps on, the student plays and the teacher labels its positions. */
+    student_from: number;
+    /** On held-out positions: how often the student's favourite move is the teacher's, and the KL between them. */
+    final: { agree: number; kl: number; value_mse: number };
+    /** Weights of the published network it copies. */
+    teacher_weights?: number;
+  };
+  /** PPO from the grown network (configs/phase3.yaml). */
+  ppo?: {
+    updates: number;
+    total_updates: number;
+    games: number;
+    decisions: number;
+    hours: number;
+    lr: number;
+    lr_final: number;
+    epochs: number;
+    eval_games: number;
+    eval_tables: string[][];
+    entropy_start: number;
+    entropy_end: number;
+    /** Every 100 updates; update 0 is the grown network on the same games (no entropy recorded). */
+    curve: { update: number; entropy: number | null; eval: Record<string, { win_rate: number; ci_low: number; ci_high: number }> }[];
+  };
 }

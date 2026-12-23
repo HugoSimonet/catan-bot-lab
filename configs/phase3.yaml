@@ -1,0 +1,54 @@
+# Phase 3 (plan #4): a bigger network, then more PPO.
+#
+# The network so far is 384 wide with 3 blocks (1.8M weights), and each phase
+# gained less than the one before (phase 2: +5.8 points, phase 2b: +2.1),
+# which can mean it is running out of room. `python -m catanbot.grow` first
+# trains a network five times bigger (8.9M weights) to play like the published
+# one (runs/distill_r1, learned from the look-ahead), so this phase starts
+# from the same play instead of from scratch. Then the phase-2b recipe:
+# 75% strategy bots (PFSP), a few copies of itself, only wins count.
+#
+# About 16 s per update on the GTX 1660 Ti (twice phase 2b's), so 2,000
+# updates take about 9 h: `overnight phase3` stops at its time limit and the
+# next run continues (`--resume`). The finished network is
+# checkpoints/update_02000.pt (configs/improvements.yaml measures that file,
+# so a half-trained network is never reported).
+run_name: phase3
+seed: 4
+init_from: runs/big/checkpoints/latest.pt
+num_envs: 512
+rollout_steps: 128
+total_updates: 2000
+lr: 5.0e-5
+lr_final: 1.0e-5
+gamma: 0.999
+gae_lambda: 0.95
+# Three passes over each batch instead of four: the bigger network takes ~20 s per update with four.
+epochs: 3
+minibatch: 4096
+ent_coef: 0.0005
+ent_coef_final: 0.0005
+# No VP shaping: only winning counts.
+shaping_start: 0.0
+shaping_end_update: 1
+arch: graph
+hidden: 768
+blocks: 6
+ent: 96
+rounds: 3
+snapshot_every: 100
+snapshot_slots: 2
+win_rate_window: 2000
+eval_every: 100
+eval_games: 2048
+eval_opponents:
+  - [balanced, ows, road_builder]
+  - [dev_rush, port_master, balanced]
+checkpoint_every: 25
+checkpoint_keep_every: 250
+stages:
+  - name: focus
+    bots: [balanced, ows, road_builder, dev_rush, port_master]
+    snapshot_prob: 0.15
+    self_prob: 0.10
+    pfsp: true

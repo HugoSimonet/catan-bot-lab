@@ -1,0 +1,95 @@
+{
+ "key": "expert_r2",
+ "init": "runs/expert_r1/checkpoints/latest.pt",
+ "train_rows": 1887871,
+ "tau": null,
+ "epochs": 3,
+ "history": [
+  {
+   "epoch": 0,
+   "agree_with_lookahead": 0.8026477412310632,
+   "keeps_old_choice": 1.0,
+   "value_mse": 0.32228917262319695,
+   "rows": 37948
+  },
+  {
+   "epoch": 1,
+   "train_loss": 0.8462780012955536,
+   "train_ce": 0.7118815712671022,
+   "train_kl": 0.0020868990049564525,
+   "train_value_mse": 0.3169197496207985,
+   "agree_with_lookahead": 0.7688003275556162,
+   "keeps_old_choice": 1.0,
+   "value_mse": 0.3171133381355119,
+   "rows": 37948,
+   "minutes": 1.9787391066551208
+  },
+  {
+   "epoch": 2,
+   "train_loss": 0.8266238288621645,
+   "train_ce": 0.6924700065561243,
+   "train_kl": 0.0031753773848224127,
+   "train_value_mse": 0.31503426416500196,
+   "agree_with_lookahead": 0.7713388835812748,
+   "keeps_old_choice": 1.0,
+   "value_mse": 0.31803754193521194,
+   "rows": 37948,
+   "minutes": 3.9627761403719584
+  },
+  {
+   "epoch": 3,
+   "train_loss": 0.817644330359794,
+   "train_ce": 0.683614354842418,
+   "train_kl": 0.003380023478215711,
+   "train_value_mse": 0.31416078892914023,
+   "agree_with_lookahead": 0.7730585505663983,
+   "keeps_old_choice": 1.0,
+   "value_mse": 0.31748328134032716,
+   "rows": 37948,
+   "minutes": 5.951720917224884
+  }
+ ],
+ "generation": [
+  {
+   "checkpoint": "runs/expert_r1/checkpoints/latest.pt",
+   "games": 46478,
+   "rows": 1925819,
+   "searched_rows": 1860531,
+   "hours": 5.000155412422286,
+   "turns": 2,
+   "searched_frac": 0.7398869156041287,
+   "changed_frac": 0.14574676495142683
+  }
+ ],
+ "policy_shape": {
+  "data": "data\\expert\\r2",
+  "rows": 37948,
+  "searched": 36635,
+  "changed": 7228,
+  "min_prior": 0.005,
+  "nets": [
+   {
+    "key": "before",
+    "checkpoint": "runs/expert_r1/checkpoints/latest.pt",
+    "agree": 0.8026477412310632,
+    "agree_changed": 0.0001383508577753182,
+    "agree_kept": 0.9998979834733227,
+    "p_choice": 0.671879255050882,
+    "p_choice_changed": 0.12283101844470938,
+    "entropy": 0.5177298234513553,
+    "candidates": 3.0766575313587015
+   },
+   {
+    "key": "after",
+    "checkpoint": "runs\\expert_r2\\checkpoints\\latest.pt",
+    "agree": 0.7730585505663983,
+    "agree_changed": 0.052158273381294966,
+    "agree_kept": 0.9502499404903595,
+    "p_choice": 0.6412810791981924,
+    "p_choice_changed": 0.1630713278639033,
+    "entropy": 0.6415983392878907,
+    "candidates": 3.572335827975124
+   }
+  ]
+ }
+}

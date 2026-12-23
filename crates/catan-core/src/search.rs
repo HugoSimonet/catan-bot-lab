@@ -209,7 +209,7 @@ fn continuation(
 }
 
 /// Seed of imagined game `j` for request `r` (shared by all its candidates).
-fn sim_seed(cfg: &SearchConfig, r: usize, j: usize) -> u64 {
+pub(crate) fn sim_seed(cfg: &SearchConfig, r: usize, j: usize) -> u64 {
     Rng::stream(cfg.seed ^ (r as u64).wrapping_mul(0x9E37_79B9), j as u64).next_u64()
 }
 
@@ -428,7 +428,7 @@ impl Horizon {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Status {
+pub(crate) enum Status {
     /// A decision before the horizon: waiting for the policy.
     Pending,
     /// Reached the horizon: to be scored by the value network.
@@ -436,28 +436,75 @@ enum Status {
     Terminal(f32),
 }
 
-struct Job {
-    slot: usize,
-    me: u8,
-    sim: usize,
-    seed: u64,
+pub(crate) struct Job {
+    pub(crate) slot: usize,
+    pub(crate) me: u8,
+    pub(crate) sim: usize,
+    pub(crate) seed: u64,
     /// Stand-in per seat (index into the stand-in specs), or `None` for the rotation.
-    seats: Option<[usize; NUM_PLAYERS]>,
-    state: GameState,
-    bots: [Option<Box<dyn Bot>>; NUM_PLAYERS],
+    pub(crate) seats: Option<[usize; NUM_PLAYERS]>,
+    pub(crate) state: GameState,
+    pub(crate) bots: [Option<Box<dyn Bot>>; NUM_PLAYERS],
     /// Whether the root decision was an opening placement.
-    root_setup: bool,
-    others_moved: bool,
+    pub(crate) root_setup: bool,
+    pub(crate) others_moved: bool,
     /// Times `me` came back to a decision after the others moved.
-    rounds: u32,
+    pub(crate) rounds: u32,
     /// `me`'s own decisions in the current turn.
-    own_steps: u32,
-    steps: u32,
-    status: Status,
+    pub(crate) own_steps: u32,
+    pub(crate) steps: u32,
+    pub(crate) status: Status,
 }
 
 impl Job {
-    fn advance(
+    /// A fresh continuation: `state` is the re-dealt root with the candidate already applied.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        slot: usize,
+        me: u8,
+        (sim, seed): (usize, u64),
+        seats: Option<[usize; NUM_PLAYERS]>,
+        state: GameState,
+        root_setup: bool,
+    ) -> Job {
+        Job {
+            slot,
+            me,
+            sim,
+            seed,
+            seats,
+            state,
+            bots: Default::default(),
+            root_setup,
+            others_moved: false,
+            rounds: 0,
+            own_steps: 0,
+            steps: 1,
+            status: Status::Pending,
+        }
+    }
+
+    /// Apply a decision handed back by the caller (the agent's, or an opponent's with
+    /// [`Horizon::policy_opponents`]), then play on to the next one.
+    pub(crate) fn play(
+        &mut self,
+        a: Action,
+        opps: &[BotSpec],
+        cfg: &SearchConfig,
+        h: &Horizon,
+        legal: &mut Vec<Action>,
+    ) {
+        if self.state.acting == self.me {
+            self.own_steps += 1;
+        } else {
+            self.others_moved = true;
+        }
+        self.state.apply(a);
+        self.steps += 1;
+        self.advance(opps, cfg, h, legal);
+    }
+
+    pub(crate) fn advance(
         &mut self,
         opps: &[BotSpec],
         cfg: &SearchConfig,
@@ -572,21 +619,14 @@ impl Rollouts {
                 for (k, &a) in req.candidates.iter().take(k_max).enumerate() {
                     let mut state = base;
                     state.apply(a);
-                    jobs.push(Job {
-                        slot: r * k_max + k,
+                    jobs.push(Job::new(
+                        r * k_max + k,
                         me,
-                        sim: j,
-                        seed,
-                        seats: seats.map(|m| m[r]),
+                        (j, seed),
+                        seats.map(|m| m[r]),
                         state,
-                        bots: Default::default(),
-                        root_setup: req.state.is_setup(),
-                        others_moved: false,
-                        rounds: 0,
-                        own_steps: 0,
-                        steps: 1,
-                        status: Status::Pending,
-                    });
+                        req.state.is_setup(),
+                    ));
                 }
             }
         }
@@ -667,14 +707,7 @@ impl Rollouts {
                 || Vec::with_capacity(64),
                 |legal, (job, a)| {
                     if let Some(a) = *a {
-                        if job.state.acting == job.me {
-                            job.own_steps += 1;
-                        } else {
-                            job.others_moved = true;
-                        }
-                        job.state.apply(a);
-                        job.steps += 1;
-                        job.advance(opps, cfg, h, legal);
+                        job.play(a, opps, cfg, h, legal);
                     }
                 },
             );

@@ -300,3 +300,225 @@ than the policy network. The full evaluation with these settings, then the websi
 Result (3.3 h): ahead of Balanced in its seat at all ten tables, averaging 51.0% against 34.7% (47.8% before).
 Every table gained, by 1.4 to 4.3 points (six of them with non-overlapping confidence intervals), and the agent
 now wins more than half its games at five of the ten tables.
+
+## 12. A bigger network (plan #4) and a tree search (plan #5)
+
+Built after the value network was published. Phase 3 ran on two nights, the search on one and learning from
+the search (`overnight expert`) on two (results below).
+
+**A bigger network, then phase 3.** The network is small (384 wide, 3 blocks, 1.8M weights), and each phase
+gained less than the last. `catanbot.grow` trains a network five times bigger (768 wide, 6 blocks, 96-wide
+intersection embeddings, 3 message-passing rounds: 8.9M weights) to play like the published one. The published
+network plays, and from halfway on the student plays while the teacher labels its positions. The student learns
+from a replay buffer on the GPU (25,000 steps of 4,096 positions, about 2.3 h). Then PPO continues with the
+phase-2b recipe (`configs/phase3.yaml`: 2,000 updates of about 16-20 s, three epochs per batch).
+
+    python -m catanbot.overnight phase3          # night 1: grow + measure + PPO until --hours (default 8)
+    python -m catanbot.overnight phase3          # night 2: carries on, then measures phase 3 alone and with look-ahead
+
+Night 1 (8.0 h). Growing took 2.3 h. The bigger network agrees with the published one on 89.0% of held-out
+positions (KL 0.125). Alone on the fresh games it wins 32.77% [32.31-33.23], against the published network's
+32.47%: it plays the same, as intended. Phase 3 then ran 1,542 of its 2,000 updates in 5.7 h (13.3 s each, faster
+than estimated). Saved updates were measured alone on the same fresh games the next day. These checks are not in
+results/improvements.json:
+
+| update | 0 (grown) | 250 | 750 | 1,000 | 1,250 | 1,500 |
+|---|---|---|---|---|---|---|
+| win rate | 32.77% | 30.15% | 30.47% | 30.30% | 32.36% | 32.40% |
+
+PPO first cost about 2.5 points, then won them nearly all back. The policy's entropy fell from 0.41 to 0.21. A
+sharper policy leaves the look-ahead fewer decisions to search. In a 128-game smoke test of the published
+look-ahead, update 1,500 cost 1.12x the published network's time per game; the grown network cost 1.74x.
+
+Night 2 (4.6 h): the last 458 updates (1.8 h), then the measurements on the 40,448 fresh games:
+
+| network | alone | + published look-ahead (`tuned_value`) | decisions searched | moves changed | ms per game |
+|---|---|---|---|---|---|
+| distill_r1 (published) | 32.47% [32.02-32.93] | **49.41%** [48.92-49.90] | 64.0% | 14.0% | 217 |
+| grown, before PPO (`big`) | 32.77% [32.31-33.23] | not measured | | | |
+| phase 3, update 2,000 | **33.56%** [33.10-34.02] | 47.62% [47.14-48.11] | 45.1% | 9.9% | 248 |
+
+Alone, phase 3 is the strongest network so far (+1.1 points over the published one; the confidence intervals
+just separate). With the look-ahead it is 1.8 points worse, at every seat (49.4/50.1/46.9/44.1% against
+51.7/50.8/50.1/45.0%). The look-ahead adds 14.1 points to it, against 16.9 to the published network.
+
+Why: PPO made the policy sharper (entropy 0.41 to 0.19). The look-ahead only searches a decision when at least two
+moves have probability 0.005 or more, so it searched 45% of the decisions instead of 64%, and changed 9.9% of the
+moves instead of 14.0%. Where the sharper policy is confidently wrong, the look-ahead no longer gets a say. Each
+game still costs more (248 against 217 ms), because every network call is five times bigger. The look-ahead's
+settings and the value network were also tuned on distill_r1's games. This is the same lesson as section 8,
+from the other side: the look-ahead gains most from a policy whose shortlist contains the moves it prefers, not
+from a network that is stronger on its own.
+
+Decision: distill_r1 stays the published network, and the tree search (`overnight search`) runs on it. Not tried:
+re-tuning `min_prior` for phase 3 (e.g. 0.002 or 0.001, so it searches as often as distill_r1), on the tuning
+games; each variant would take about 1.2 h, then about 3 h to confirm a winner on the fresh games.
+
+**A tree search over the agent's own moves.** The look-ahead plays each candidate's imagined futures with the
+network's favourite move at every later decision of the agent. `crates/catan-core/src/tree.rs` turns those
+decisions into a search tree per decision. A node is what the agent can see: its observation and legal moves.
+Moves are picked by PUCT from the network's probabilities and the scores found so far. Futures run in waves of 8
+per candidate, with scores backed up between waves. A new node costs one network call, shared by every future
+that reaches it. With no exploration it plays exactly the look-ahead's futures; that is tested in Rust and Python.
+`halving: 1` adds sequential halving at the root: after the first 16 futures per candidate, the policy's
+favourite and the better half of the others get 16 more. On 64-game smoke tests it cost 1.9x the published
+look-ahead, and the tree search 3.6x (with waves of 4).
+
+    python -m catanbot.overnight search          # published vs halving vs tree search (16,384 tuning games each), then fresh seeds
+    python -m catanbot.overnight expert --round 1   # learn from the chosen search (60k games, at most 6 h, then training)
+    python -m catanbot.overnight expert --round 2 --hours 5   # again, from round 1's network, on its own games only
+
+Search night (7.8 h, distill_r1, 2026-12-19). On the tuning games (16,384 per variant, seed 10M), on top of the
+published settings (`tuned_value`):
+
+| variant | win rate | decisions searched | moves changed | ms per game | cost |
+|---|---|---|---|---|---|
+| published settings | 49.40% [48.63-50.16] | 63.8% | 14.0% | 233 | 1.00x |
+| sequential halving (`halving: 1`) | **50.64%** [49.88-51.41] | 63.9% | 11.8% | 359 | 1.54x |
+| tree search over its later moves (`tree: true`) | 49.33% [48.56-50.09] | 63.8% | 14.7% | 288 | 1.24x |
+
+Halving was chosen (`tuned_search` = `tuned_value` + `halving: 1`); the tree search didn't help, so nothing was
+combined. On the 40,448 fresh evaluation games (step `search`), halving wins **50.93%** [50.45-51.42] against the
+published 49.41% [48.92-49.90] (+1.52 points, the confidence intervals separate; same seeds, so the difference
+is even surer than that). Every seat gains (52.2/52.9/51.9/46.8% against 51.7/50.8/50.1/45.0%), avg VP 8.44
+against 8.39, and each opponent wins a little less (Balanced 17.9% against 18.6%). It costs 342 ms per game
+against 217 (1.58x), close to the 1.54x of the tuning games (the 64-game smoke test said 1.9x).
+
+Why halving helps: it changes fewer moves (11.8% against 14.0%) and wins more. With 16 futures per candidate,
+some overrides come from a candidate that drew lucky futures. Giving the policy's favourite and the better half
+of the others 16 more futures removes many of those, while the real gains survive the second look.
+
+Why the tree search doesn't: it plays the agent's later moves in the imagined futures by PUCT instead of the
+network's favourite. It changed slightly more moves (14.7%) and won the same, with 174 tree nodes per search.
+Probably two turns ahead the agent makes few later decisions and the network's favourite is usually right
+there, so with 16 futures per candidate, exploring other later moves mostly adds noise to the comparison. The
+tree might matter with a longer horizon or many more futures, but each costs time the halving spends better.
+
+The ten-table evaluation (`overnight final --lookahead tuned_search`) is left until learning from the search
+has run, so the final network is evaluated once.
+
+**Learning from the search, round 1** (`overnight expert --round 1`, 10.0 h, 2026-12-20). The published network
+played 60,000 games with `tuned_search` against the ten tables (seeds from 850M; 5.0 h, about 12,000 games per
+hour). They gave 2,241,027 recorded decisions: every searched one (2,122,475) and 10% of the others. The search
+looked at 64.1% of the decisions and changed 12.1% of the moves. Training is the distillation of section 8 (the
+search's choice as the target where it searched, KL to the starting network elsewhere, three epochs, 6.8 min) on
+this round's games only. The policy network's own value head improved on the held-out games (value MSE 0.338 to
+0.329), but the search scores its futures with `runs/value_td`, so that head plays no part.
+
+On the 40,448 fresh evaluation games:
+
+| network | alone | + `tuned_search` | decisions searched | moves changed | ms per game |
+|---|---|---|---|---|---|
+| distill_r1 (published) | 32.47% [32.02-32.93] | 50.93% [50.45-51.42] | 64.0% | 11.9% | 342 |
+| expert_r1 | 33.21% [32.75-33.67] | **55.17%** [54.69-55.66] | 74.2% | 14.4% | 429 |
+
+With the search, +4.24 points: more than any change since the look-ahead itself (the value network gave +3.47,
+section 8's round 1 +2.99), and far outside both intervals. Every seat gains (56.5/57.4/55.8/51.0% against 52.2/52.9/51.9/46.8%; seat 4, which places its first settlement
+last, wins more than half its games for the first time), avg VP 8.60 against 8.44, and every opponent wins less:
+Balanced 16.2% (17.9%), OWS 17.1% (18.2%), Road Builder 11.6% (13.0%). Alone the network gains 0.74 points (the
+intervals overlap a little, but it's the same games). A game costs 1.25x as much, because more decisions are
+searched.
+
+What it learned, on the 44,378 held-out decisions of the round's games (`python -m catanbot.distill shape`, saved
+in `runs/expert_r1/policy_shape.json`; `overnight expert` now runs it after training):
+
+| on held-out decisions | distill_r1 (before) | expert_r1 (after) |
+|---|---|---|
+| favourite = the search's choice | 81.3% | 78.2% |
+| ... where the search kept the old favourite | 100% | 94.9% |
+| ... where the search changed it | 0% | 5.6% |
+| probability of the search's choice | 0.694 | 0.660 |
+| ... where the search changed the move | 0.117 | 0.169 |
+| entropy | 0.44 | 0.57 |
+| moves with probability ≥ 0.005 (`min_prior`) | 2.71 | 3.17 |
+
+It did not learn to predict the search: its favourite matches the search's choice less often than before. Where
+the search overrode the old favourite (18.7% of these decisions), the network can rarely tell in advance (5.6%),
+so the training target spreads probability: the moves the search preferred go from 0.117 to 0.169 on average,
+and the network keeps more moves above `min_prior`. The search then looks at more decisions (74% against 64%)
+with more candidates, and finds more moves worth changing. This is the mechanism of section 8's round 1 (search
+30% to 64%) and the reverse of phase 3 (sharper policy, 45%, weaker with the search). The extra probability goes
+mostly to the moves the search likes (+45% on overridden moves, against +30% entropy). Whether that matters, or
+any widening would do, is open: lowering `min_prior` on distill_r1 would tell (not tried).
+
+**Round 2** (`overnight expert --round 2 --hours 5`, 10.9 h, 2026-12-21). It starts from expert_r1, plays with
+the same search and trains on its own games only (distillation round 2 also trained on round 1's games and
+overshot: searched 86%, worse with the look-ahead). The 5-hour limit stopped generation at 46,478 games (about
+9,300 per hour; seeds from 851M): 1,925,819 recorded decisions, 1,860,531 of them searched. The search looked at
+74.0% of the decisions and changed 14.6% of the moves. Training took 6.0 min (three epochs); held-out agreement
+with the search 80.3% to 77.3%, value MSE 0.322 to 0.317.
+
+On the 40,448 fresh evaluation games:
+
+| network | alone | + `tuned_search` | decisions searched | moves changed | ms per game |
+|---|---|---|---|---|---|
+| distill_r1 (published) | 32.47% [32.02-32.93] | 50.93% [50.45-51.42] | 64.0% | 11.9% | 342 |
+| expert_r1 | 33.21% [32.75-33.67] | 55.17% [54.69-55.66] | 74.2% | 14.4% | 429 |
+| expert_r2 | **34.18%** [33.72-34.65] | **56.73%** [56.25-57.22] | 79.9% | 15.9% | 517 |
+
+With the search, +1.56 points over round 1 (the intervals separate, narrowly; same seeds). Every seat gains
+(57.5/58.8/57.6/53.0% against 56.5/57.4/55.8/51.0%), avg VP 8.66 against 8.60, and every opponent wins less:
+Balanced 15.4% (16.2%), OWS 17.0% (17.1%), Road Builder 10.9% (11.6%). Alone it is now the strongest network
+(+0.97 over round 1, +0.6 over phase 3's 33.56%). A game costs 1.21x round 1's.
+
+The held-out decisions of round 2's games (37,948; the search examined 36,635 and overrode the network on 19.7%
+of those) show the same mechanism as round 1:
+
+| on held-out decisions | expert_r1 (before) | expert_r2 (after) |
+|---|---|---|
+| favourite = the search's choice | 80.3% | 77.3% |
+| ... where the search kept the old favourite | 100% | 95.0% |
+| ... where the search changed it | 0% | 5.2% |
+| probability of the search's choice | 0.672 | 0.641 |
+| ... where the search changed the move | 0.123 | 0.163 |
+| entropy | 0.52 | 0.64 |
+| moves with probability ≥ 0.005 (`min_prior`) | 3.08 | 3.57 |
+
+The network widens again, and the search looks at more decisions (80% against 74%) and changes more moves. Unlike
+distillation round 2 (86% searched, worse), wider still helps here. Probably the margin of 0.02 and the halving
+keep a longer shortlist from turning into more lucky overrides; section 8's round 2 had neither.
+
+Decision: stop the rounds at 2. The gain shrank from +4.24 to +1.56 points, and each round makes every game
+about 20% slower (342, 429, 517 ms). A third round would take about 12 h and probably gain under a point, close
+to the width of the interval. expert_r2 is the network for the final evaluation:
+
+    python -m catanbot.overnight final --checkpoint runs/expert_r2/checkpoints/latest.pt --lookahead tuned_search
+
+The checkpoint path must be written exactly like this (forward slashes), so the top table is reused from step
+`expert_r2_search` (checked with `same_settings`). Nine tables of 4,096 games at about 2.4 times the time of
+`tuned_value`'s final (2.7 h of tables, 35 min of play-style games), so expect about 8 h. `data/expert` (r1 7.1
+GB, r2 6.1 GB) can go once the final network is published; ask first.
+
+**Final evaluation** (`overnight final --checkpoint runs/expert_r2/checkpoints/latest.pt --lookahead tuned_search`,
+7.7 h, 2026-12-22/23). The top table was reused from step `expert_r2_search`; the nine others took 6.3 h (4,096
+games each, seed 50M), the play-style games 1.35 h. Against the published agent's ten tables (distill_r1 +
+`tuned_value`, section 11):
+
+| table | distill_r1 + `tuned_value` | expert_r2 + `tuned_search` | gain | Balanced in its seat |
+|---|---|---|---|---|
+| Balanced, OWS, Road Builder (40,448 games) | 49.41% | **56.73%** [56.25-57.22] | +7.32 | 28.91% |
+| Balanced, OWS, Dev-Card Rush | 46.92% | **52.88%** [51.35-54.41] | +5.96 | 35.77% |
+| Balanced, OWS, Port Master | 50.49% | **55.79%** [54.26-57.30] | +5.30 | 32.67% |
+| Balanced, Road Builder, Dev-Card Rush | 48.46% | **55.76%** [54.24-57.28] | +7.30 | 30.35% |
+| Balanced, Road Builder, Port Master | 56.08% | **65.50%** [64.03-66.94] | +9.42 | 33.98% |
+| Balanced, Dev-Card Rush, Port Master | 49.85% | **56.81%** [55.29-58.32] | +6.96 | 34.73% |
+| OWS, Road Builder, Dev-Card Rush | 46.36% | **54.37%** [52.84-55.89] | +8.01 | 33.62% |
+| OWS, Road Builder, Port Master | 54.08% | **60.84%** [59.34-62.32] | +6.76 | 35.33% |
+| OWS, Dev-Card Rush, Port Master | 54.61% | **60.01%** [58.50-61.50] | +5.40 | 44.47% |
+| Road Builder, Dev-Card Rush, Port Master | 53.39% | **59.72%** [58.21-61.21] | +6.32 | 37.48% |
+| **average** | 50.97% | **57.84%** | **+6.87** | 34.73% |
+
+Every table gains 5.3 to 9.4 points, with the confidence intervals separated from the old result at all ten. It
+wins more than half its games at every table (before: five), and beats Balanced in its seat everywhere, by 15.5
+to 31.5 points. The nine tables measured here gain +6.8 on average, like the +7.3 of the top table that the
+search settings were tuned against, so the gain is not specific to the top three. The search looked at 79-80%
+of the decisions at every table and changed 15.9-16.6% of the moves (distill_r1: 64% and 14%).
+
+Play style (8,192 games vs the top three; the same metrics as before): it opens on a harbour more often (19%
+against 14%), takes Longest Road more (15% against 12%), ends with a few more settlements (1.64 against
+1.46), builds its first city a turn later (31.5 against 30.5) and buys slightly fewer dev cards (6.7 against
+6.9); ore and wheat in the opening 47% (49%), Largest Army 58% (57%). In its wins the 10 points come from
+cities 5.0, VP cards 1.6, Largest Army 1.5, settlements 1.5 and Longest Road 0.5.
+
+Published as the final agent: `finalStep()` picks step `expert_r2_search`; the website's header says eight
+changes, and section 11 says the rounds stopped and gives the ten-table average.

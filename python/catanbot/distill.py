@@ -307,6 +307,59 @@ def train(init: str, data: str | Path, out: str | Path, epochs: int = 3, lr: flo
     return meta
 
 
+@torch.no_grad()
+def policy_shape(checkpoints: dict[str, str], data: str | Path, val_every: int = 50, min_prior: float = 0.005,
+                 batch: int = 4096, device: str = DEVICE) -> dict:
+    """How each network's move probabilities relate to the search's choices, on the held-out games of ``data``
+    (the games ``train`` held out). Rows are mostly searched decisions (``generate`` keeps a sample of the rest).
+
+    Per network: how often its favourite is the search's choice (where the search kept the generating network's
+    favourite / where it changed it), the probability it gives the search's choice, its entropy and how many moves
+    reach ``min_prior`` (the look-ahead only searches a decision with two such moves)."""
+    parts = []
+    for p in sorted(Path(data).glob("shard_*.npz")):
+        d = _load_shard(p)
+        is_val = d["game"] % val_every == 0
+        parts.append({k: v[is_val] for k, v in d.items()})
+    val = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+    n = len(val["value"])
+    s_np = val["searched"].astype(bool)
+    changed_np = s_np & (val["action"] != val["greedy"])
+    out = {"data": str(data), "rows": n, "searched": int(s_np.sum()), "changed": int(changed_np.sum()),
+           "min_prior": min_prior, "nets": []}
+    for key, path in checkpoints.items():
+        net = load_policy(path, device)
+        net.eval()
+        sums = dict.fromkeys(("agree", "agree_changed", "agree_kept", "p_choice", "p_choice_changed",
+                              "entropy", "candidates"), 0.0)
+        for i in range(0, n, batch):
+            b = _batch(val, np.arange(i, min(i + batch, n)), device)
+            logits, _ = net(b["obs"], b["mask"])
+            logp = F.log_softmax(logits.float(), -1)
+            p = logp.exp()
+            s = b["searched"]
+            changed = s & (b["action"] != b["greedy"])
+            kept = s & (b["action"] == b["greedy"])
+            hit = logits.argmax(-1) == b["action"]
+            p_choice = p.gather(1, b["action"][:, None])[:, 0]
+            sums["agree"] += float(hit[s].sum())
+            sums["agree_changed"] += float(hit[changed].sum())
+            sums["agree_kept"] += float(hit[kept].sum())
+            sums["p_choice"] += float(p_choice[s].sum())
+            sums["p_choice_changed"] += float(p_choice[changed].sum())
+            sums["entropy"] += float(-(p * torch.where(p > 0, logp, torch.zeros_like(logp))).sum())
+            sums["candidates"] += float((p >= min_prior).sum())
+        searched, changed_n = max(out["searched"], 1), max(out["changed"], 1)
+        kept_n = max(out["searched"] - out["changed"], 1)
+        out["nets"].append({"key": key, "checkpoint": path, "agree": sums["agree"] / searched,
+                            "agree_changed": sums["agree_changed"] / changed_n,
+                            "agree_kept": sums["agree_kept"] / kept_n, "p_choice": sums["p_choice"] / searched,
+                            "p_choice_changed": sums["p_choice_changed"] / changed_n,
+                            "entropy": sums["entropy"] / max(n, 1), "candidates": sums["candidates"] / max(n, 1)})
+        del net
+    return out
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -326,10 +379,19 @@ def main() -> None:
     t.add_argument("--epochs", type=int, default=3)
     t.add_argument("--lr", type=float, default=5e-5)
     t.add_argument("--tau", type=float, default=None, help="soft targets with this temperature")
+    c = sub.add_parser("shape", help="compare networks' move probabilities with the search's held-out choices")
+    c.add_argument("--data", required=True)
+    c.add_argument("--checkpoints", required=True, nargs="+", help="key=path pairs")
+    c.add_argument("--out", default=None, help="write the result to this JSON file")
     args = ap.parse_args()
     if args.cmd == "generate":
         from catanbot.pipeline import lookahead_from_arg
         generate(args.checkpoint, args.out, args.games, lookahead_from_arg(args.lookahead), args.hours, args.envs)
+    elif args.cmd == "shape":
+        res = policy_shape(dict(x.split("=", 1) for x in args.checkpoints), args.data)
+        print(json.dumps(res, indent=1))
+        if args.out:
+            Path(args.out).write_text(json.dumps(res, indent=1))
     else:
         train(args.init, args.data, args.out, epochs=args.epochs, lr=args.lr, tau=args.tau)
 

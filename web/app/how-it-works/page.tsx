@@ -130,9 +130,11 @@ export default function HowItWorks() {
         nothing is peeked at. The agent finishes its turn with its own policy, stand-in bots play the opponents, and
         a separate value network, trained on positions from 3 million of the agent&apos;s own games, scores the
         position two turns later (four turns later, over 64 imagined futures per spot, when it chooses its opening
-        settlements). The look-ahead replaces the network&apos;s move only
-        when another one scores clearly better. Finally, the network was fine-tuned on 200,000 games played with
-        the look-ahead, which taught it to put the moves the look-ahead favours on its shortlist. The search runs in Rust (
+        settlements). The network&apos;s favourite and the better half of the other moves then get a second batch
+        of imagined futures, and the look-ahead replaces the network&apos;s move only when another one scores
+        clearly better. The network was fine-tuned on 200,000 games played with the look-ahead, then in two more
+        rounds on about 106,000 games played with the deeper search, which taught it to put the moves the
+        look-ahead favours on its shortlist. The search runs in Rust (
         <code>crates/catan-core/src/search.rs</code>); only the agent&apos;s own decisions and the final scoring go
         through the GPU. The story of what worked and what didn&apos;t is on{" "}
         <Link href="/improving/">Making it stronger</Link>.
